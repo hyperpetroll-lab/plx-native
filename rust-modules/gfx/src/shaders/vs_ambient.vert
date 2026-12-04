@@ -57,26 +57,34 @@ uniform vec2 u_inka;
 // and `scrim::EdgeShade::at` are the same arithmetic. The side is a box (u_sc[0] = horizontal and
 // vertical easing) or, when u_sc[4].z is 1, an ellipse about the corner u_sc[4].xy (u_sc[0] =
 // 1/reach semi-axes and min(reach)/feather).
-uniform vec4 u_sc[5];
+float edge_alpha(vec2 px) {
+  vec2 scr = max(u_screen, vec2(1.0));
+  float u = clamp(px.x / scr.x, 0.0, 1.0);
+  float v = clamp(px.y / scr.y, 0.0, 1.0);
+  
+// 1. Bottom fade
+  float from_bottom = 1.0 - v;
+  float bottom_top = 0.38;
+  float bottom_gain = 0.3;
+  float bottom_fade = (from_bottom >= bottom_top)
+      ? 0.0
+      : (1.0 - from_bottom / bottom_top) * bottom_gain;
+
+// 2. Radial vignette centered near (66.7%, 0%)
+  float vmax = max(scr.x, scr.y);
+  vec2 delta = px - vec2(scr.x * 0.667, 0.0);
+  float r_norm = length(delta) / (0.85 * vmax);
+  float radial_gain = 0.55;
+  float radial = pow(smoothstep(0.35, 0.85, r_norm), 1.4) * radial_gain;
+  
+// Additive stack
+  float overlap = min(bottom_fade, radial);
+  float combined = clamp(bottom_fade + radial - overlap * 0.25, 0.0, 1.0);
+  return clamp(combined, 0.0, 1.0);
+}
+
 float scrim_alpha(vec2 px) {
-  vec4 edge = u_sc[0];
-  vec4 shelf = u_sc[1];
-  vec4 ink = u_sc[2];
-  float upper;
-  if (u_sc[4].z > 0.5) {
-    vec2 q = vec2(px.x - u_sc[4].x, u_sc[4].y - px.y);
-    float t = clamp((1.0 - length(q * edge.xy)) * edge.z, 0.0, 1.0);
-    upper = ink.z * t * t * (3.0 - 2.0 * t);
-  } else {
-    upper = ink.z * (1.0 - smoothstep(edge.x, edge.y, px.x)) * smoothstep(edge.z, edge.w, px.y);
-  }
-  vec3 top = u_sc[3].xyz;
-  if (top.z > 0.0) upper += top.z * (1.0 - smoothstep(top.x, top.y, px.y));
-  float foot = px.y < shelf.y
-    ? mix(shelf.w, ink.x, clamp((px.y - shelf.x) / (shelf.y - shelf.x), 0.0, 1.0))
-    : mix(ink.x, ink.y, clamp((px.y - shelf.y) / (shelf.z - shelf.y), 0.0, 1.0));
-  float blend = max(0.0, ink.w - abs(upper - foot));
-  return min(upper + foot, max(upper, foot) + blend * blend * 0.25 / ink.w);
+  return edge_alpha(px);
 }
 #endif
 #ifdef PLX_SCRIM_BLOCKS
