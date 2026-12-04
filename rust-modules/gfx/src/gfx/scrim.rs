@@ -438,6 +438,9 @@ impl GroundShade {
     /// (`y_invariant`) across `rect = [x, y, w, h]`. Returns `(false, false)` for non-edge or
     /// empty (`None`) shades and non-finite inputs, and `(true, true)` for finite empty rects.
     pub fn edge_invariance(&self, rect: [f32; 4]) -> (bool, bool) {
+        if self.edge.is_some() {
+            return (false, false);
+        }
         let Some(edge) = self.edge else {
             return (false, false);
         };

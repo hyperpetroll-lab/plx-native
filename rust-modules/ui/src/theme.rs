@@ -238,7 +238,7 @@ pub mod layout {
 /// Full-bleed hero treatment shared by Home and Detail (1920×1080 proposal).
 pub mod hero {
     /// Both full-bleed heroes use the same reading column in the proposal.
-    pub const TEXT_W: f32 = 943.0;
+    pub const TEXT_W: f32 = 840.0;
     /// Edition, kind, genres and content rating on the Detail hero: regular 24 px, as in the PDF.
     /// Home's hero draws no identity line (board CW-13 v2).
     pub const IDENTITY_SIZE: i32 = super::size::CAPTION;
