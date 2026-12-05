@@ -65,19 +65,20 @@ float edge_alpha(vec2 px) {
 // 1. Bottom fade
   float from_bottom = 1.0 - v;
   float bottom_top = 0.35;
-  float bottom_gain = 0.53;
+  float bottom_gain = 0.58;
   float bottom_fade = smoothstep(bottom_top, 0.0, from_bottom) * bottom_gain;
 
 // 2. Radial vignette centered near (66.7%, 0%)
   float vmax = max(scr.x, scr.y);
   vec2 delta = px - vec2(scr.x * 0.667, 0.0);
   float r_norm = length(delta) / (0.85 * vmax);
-  float radial_gain = 0.65;
-  float radial = pow(smoothstep(0.30, 0.85, r_norm), 1.4) * radial_gain;
+  float radial_gain = 0.75;
+  float top_fade = mix(0.3, 1.0, smoothstep(0.0, 0.7, v));
+  float radial = pow(smoothstep(0.2, 0.85, r_norm), 1.4) * radial_gain * top_fade;
   
 // Additive stack
   float overlap = min(bottom_fade, radial);
-  float combined = clamp(bottom_fade + radial - overlap * 0.75, 0.0, 1.0);
+  float combined = clamp(bottom_fade + radial - overlap * 0.8, 0.0, 1.0);
   return combined;
 }
 
