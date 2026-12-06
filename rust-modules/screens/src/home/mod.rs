@@ -2579,7 +2579,7 @@ impl HomeScreen {
         let draw = |hero: &PmsMovie, index: usize, p: Painter| {
             if let Some((dots, pager)) = self.pager(view, hero, index, measure) {
                 dots.centered_y(pager.dots_x, HERO_PAGER_CY).draw(env, p);
-                plx_ui::icons::draw(p, Icon::Chevron, pager.chevron, theme::TEXT_SECONDARY);
+                plx_ui::icons::draw(p, Icon::Chevron, pager.chevron, theme::hero::INK_SECONDARY);
             }
         };
         if let Some((out_x, in_x)) = self.slide_offsets() {

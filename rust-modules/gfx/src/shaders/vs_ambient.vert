@@ -73,7 +73,7 @@ float edge_alpha(vec2 px) {
   float vmax = max(scr.x, scr.y);
   vec2 delta = px - vec2(scr.x * 0.667, 0.0);
   float r_norm = length(delta) / (0.85 * vmax);
-  float radial_gain = 0.85;
+  float radial_gain = 0.80;
   float top_fade = mix(0.5, 1.0, smoothstep(0.0, 0.6, v));
   float radial_s = smoothstep(0.3, 0.95, r_norm);
   float radial = radial_s * radial_gain * top_fade;

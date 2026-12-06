@@ -10,7 +10,7 @@ pub const TITLE_BOTTOM: f32 = 594.0;
 pub const PEOPLE_W: f32 = 560.0;
 pub const PEOPLE_LEAD: f32 = 32.0;
 pub const PEOPLE_MAX_LINES: usize = 4;
-pub const PEOPLE_INK: [f32; 4] = theme::TEXT_SECONDARY;
+pub const PEOPLE_INK: [f32; 4] = theme::hero::INK_SECONDARY;
 /// The facts row's ink, and the second time this trade has been made: at `TEXT_TERTIARY`
 /// (L=0.317) the row needed α≈0.79 of scrim for 4.5:1 — an essentially black hero corner — so
 /// `widgets_hero_scrim_tests` carried it at a lowered 2.6 floor and wrote the ink step down as
@@ -20,7 +20,7 @@ pub const PEOPLE_INK: [f32; 4] = theme::TEXT_SECONDARY;
 /// measurement says it is 97% of the drop, and steepening it darkens the artwork the hero exists
 /// to show. One ink step costs nothing on screen and takes the row to the ordinary 3.0 floor,
 /// exactly as [`PEOPLE_INK`] did for the people column.
-pub const FACTS_INK: [f32; 4] = theme::TEXT_SECONDARY;
+pub const FACTS_INK: [f32; 4] = theme::hero::INK_SECONDARY;
 pub const COMPACT_TITLE_BOT: f32 = MARGIN_Y + theme::logo::COMPACT_H_MAX;
 pub const TOP_MARGIN: f32 = COMPACT_TITLE_BOT + 26.0;
 
@@ -65,7 +65,7 @@ pub fn hero_chain(
 /// How far above the top of the hero's action row the synopsis ends: the block gap, the facts line, the
 /// block gap ([`hero_rows`](super::landing_hero::hero_rows) stacks them that way, whatever the
 /// synopsis's height).
-pub const SYNOPSIS_FOOT_ABOVE_ACTIONS: f32 = theme::hero::FACTS_H + 2.0 * theme::space::MD;
+pub const SYNOPSIS_FOOT_ABOVE_ACTIONS: f32 = theme::hero::FACTS_H + theme::space::SM + theme::space::MD;
 
 /// **The focused pill of the hero control a menu or panel grows out of**, from the control's drawn rect
 /// (`[x, y, w, h]` as bits, like every panel argument): where the glass grows from and drains back into.
@@ -121,11 +121,11 @@ mod tests {
     fn pdf_proposal_detail_rows_follow_the_shared_ladder() {
         let m = crate::fixture::FixtureMeasure;
         let ch = hero_chain(72.0, true, &m);
-        assert_eq!(ch.meta_y, 582.0);
-        assert_eq!(ch.ratings_y, 624.0);
-        assert_eq!(ch.syn_y, 694.0);
-        assert_eq!(ch.facts_y, 790.0);
-        assert_eq!(ch.btn_y, 838.0);
+        assert_eq!(ch.meta_y, 610.0);
+        assert_eq!(ch.ratings_y, 652.0);
+        assert_eq!(ch.syn_y, 706.0);
+        assert_eq!(ch.facts_y, 794.0);
+        assert_eq!(ch.btn_y, 842.0);
         let bare = hero_chain(72.0, false, &m);
         assert_eq!(bare.syn_y, ch.syn_y - widgets::RATING_MARK_D - theme::space::XS);
         assert_eq!(bare.btn_y, ch.btn_y - widgets::RATING_MARK_D - theme::space::XS);
@@ -165,8 +165,8 @@ mod tests {
     fn hero_people_share_the_facts_cap_band_and_grow_upward() {
         let ch = hero_chain(72.0, true, &crate::fixture::FixtureMeasure);
         let minimum = hero_chain(34.0, false, &crate::fixture::FixtureMeasure);
-        assert_eq!(minimum.facts_y, 714.0);
-        assert_eq!(people_top(minimum.btn_y, PEOPLE_MAX_LINES, 18.0), 621.0);
+        assert_eq!(minimum.facts_y, 718.0);
+        assert_eq!(people_top(minimum.btn_y, PEOPLE_MAX_LINES, 18.0), 625.0);
         for cap_h in [16.0, 18.0, 24.0] {
             for lines in 1..=PEOPLE_MAX_LINES {
                 assert_eq!(people_top(ch.btn_y, lines, cap_h) + (lines - 1) as f32 * PEOPLE_LEAD + cap_h * 0.5,
