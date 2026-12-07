@@ -56,7 +56,10 @@ pub const VIGNETTE_MODE: f32 = 2.0;
 /// The vignette's shape, in screen fractions (`vs_ambient.vert`'s `PLX_SCRIM_EDGE` block holds the
 /// same numbers and the same arithmetic): the bottom fade's reach up from the panel's foot, the two
 /// gains (the brightness knobs), the radial centre as a fraction of the screen's width, the radial
-/// reach as a fraction of the screen's longer side, and the two smoothstep ranges.
+/// reach as a fraction of the screen's longer side, and the two smoothstep ranges. The radial range
+/// starts at the centre on purpose: Home's copy can run the full width of its 943 px reading
+/// column, where the replaced box held 0.59, so the vignette has to reach a legible strength out
+/// there rather than feathering away at 0.3.
 const VIGNETTE_BOTTOM_TOP: f32 = 0.25;
 const VIGNETTE_BOTTOM_GAIN: f32 = 0.55;
 const VIGNETTE_RADIAL_GAIN: f32 = 0.80;
@@ -64,7 +67,7 @@ const VIGNETTE_CENTER_X: f32 = 0.667;
 const VIGNETTE_RADIUS: f32 = 0.85;
 const VIGNETTE_TOP_RISE: [f32; 2] = [0.0, 0.6];
 const VIGNETTE_TOP_MIX: [f32; 2] = [0.5, 1.0];
-const VIGNETTE_RADIAL_RANGE: [f32; 2] = [0.3, 0.95];
+const VIGNETTE_RADIAL_RANGE: [f32; 2] = [0.0, 0.62];
 
 /// Pixels [`ShadeBlock::reaches`] errs on the reaching side of a block's support. The shader reads
 /// `feather` as the reciprocal it was handed (one rounding) and computes the distance in `f32` at
@@ -191,14 +194,15 @@ pub enum SideShade {
     /// `0.85 * max(screen)` and whose weight rises toward the foot, the two composited
     /// `1 - (1 - bottom) * (1 - radial)`. `screen` is the device panel (the field is screen-space, so
     /// [`placed`](Self::placed) scales it with the draw), `center` and `radius` are that fraction of
-    /// it, and `bottom_gain` / `radial_gain` are the two brightness knobs
+    /// it, `origin_y` is the top of the authored panel in the device frame (`placed` moves it), and
+    /// `bottom_gain` / `radial_gain` are the two brightness knobs
     /// ([`vignette`](Self::vignette) sets them from one strength, and
     /// [`scaled`](Self::scaled) fades them).
     ///
     /// **It ignores an [`EdgeShade`]'s shelf, top fade, peak and join**: the formula above is the
     /// whole field, and its own gains are what a fade scales. That is why it is a mode of its own
     /// rather than a fourth term of the joined field.
-    Vignette { screen: [f32; 2], center: [f32; 2], radius: f32, bottom_gain: f32, radial_gain: f32 },
+    Vignette { screen: [f32; 2], center: [f32; 2], radius: f32, bottom_gain: f32, radial_gain: f32, origin_y: f32 },
 }
 
 impl SideShade {
@@ -213,6 +217,7 @@ impl SideShade {
             radius: VIGNETTE_RADIUS * scr[0].max(scr[1]),
             bottom_gain: VIGNETTE_BOTTOM_GAIN * k,
             radial_gain: VIGNETTE_RADIAL_GAIN * k,
+            origin_y: 0.0,
         }
     }
 
@@ -239,8 +244,8 @@ impl SideShade {
                 smooth(((1.0 - d) * self.band()).clamp(0.0, 1.0))
             }
             // `vs_ambient.vert`'s vignette branch, term for term.
-            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } => {
-                let v = (y / screen[1]).clamp(0.0, 1.0);
+            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain, origin_y } => {
+                let v = ((y - origin_y) / screen[1]).clamp(0.0, 1.0);
                 let bottom_t = ((1.0 - v) / VIGNETTE_BOTTOM_TOP).clamp(0.0, 1.0);
                 let bottom = (1.0 - bottom_t) * bottom_gain;
                 let (dx, dy) = (x - center[0], y - center[1]);
@@ -279,12 +284,13 @@ impl SideShade {
     /// (their strength is [`EdgeShade`]'s `peak`).
     fn scaled(self, k: f32) -> Self {
         match self {
-            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } => SideShade::Vignette {
+            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain, origin_y } => SideShade::Vignette {
                 screen,
                 center,
                 radius,
                 bottom_gain: bottom_gain * k,
                 radial_gain: radial_gain * k,
+                origin_y,
             },
             other => other,
         }
@@ -301,12 +307,13 @@ impl SideShade {
                 reach: reach.map(|a| a * s),
                 feather: feather * s,
             },
-            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } => SideShade::Vignette {
+            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain, origin_y } => SideShade::Vignette {
                 screen: screen.map(|a| a * s),
                 center: [center[0] * s + ox, center[1] * s + oy],
                 radius: radius * s,
                 bottom_gain,
                 radial_gain,
+                origin_y: origin_y * s + oy,
             },
         }
     }
@@ -422,7 +429,8 @@ impl GroundShade {
 
     /// The shader's mode/count (`-1.0` for an edge field, else `live() as f32` for `u_scn` on the
     /// blocks variants). The edge field has its own layout, `u_sc[0..=4]`, with `u_sc[4].z` the side
-    /// mode (0 the box, 1 the ellipse, whose corner is `u_sc[4].xy`).
+    /// mode (0 the box, 1 the ellipse, whose corner is `u_sc[4].xy`; 2 the vignette, whose vertical
+    /// origin is `u_sc[2].z`).
     pub fn shader_count(&self) -> f32 {
         if self.edge.is_some() { -1.0 } else { self.live() as f32 }
     }
@@ -612,11 +620,11 @@ impl GroundShade {
     pub fn uniforms(&self) -> [[f32; 4]; VEC4S] {
         let mut u = [[0.0; 4]; VEC4S];
         if let Some(edge) = self.edge {
-            if let SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } = edge.side {
+            if let SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain, origin_y } = edge.side {
                 u[0] = [screen[0], screen[1], VIGNETTE_BOTTOM_TOP, bottom_gain];
                 u[1] = [center[0], center[1], radius, radial_gain];
-                u[2] = [VIGNETTE_RADIAL_RANGE[0], VIGNETTE_RADIAL_RANGE[1], VIGNETTE_TOP_RISE[0], VIGNETTE_TOP_RISE[1]];
-                u[3] = [VIGNETTE_TOP_MIX[0], VIGNETTE_TOP_MIX[1], 0.0, 0.0];
+                u[2] = [VIGNETTE_RADIAL_RANGE[0], VIGNETTE_RADIAL_RANGE[1], origin_y, 0.0];
+                u[3] = [VIGNETTE_TOP_MIX[0], VIGNETTE_TOP_MIX[1], VIGNETTE_TOP_RISE[0], VIGNETTE_TOP_RISE[1]];
                 u[4] = [0.0, 0.0, VIGNETTE_MODE, 0.0];
                 return u;
             }
@@ -1203,6 +1211,7 @@ mod tests {
         assert_eq!((u[0][0], u[0][1], u[0][2]), (1920.0, 1080.0, VIGNETTE_BOTTOM_TOP));
         assert_eq!((u[1][0], u[1][1], u[1][2]), (1920.0 * VIGNETTE_CENTER_X, 0.0, 0.85 * 1920.0));
         assert_eq!((u[0][3], u[1][3]), (VIGNETTE_BOTTOM_GAIN, VIGNETTE_RADIAL_GAIN));
+        assert_eq!(u[2][2], 0.0, "the authored panel's top is the device panel's top");
 
         // A fade halves the gains, and so the field lightens everywhere it stands.
         let half = v.scaled(0.5);
@@ -1213,9 +1222,11 @@ mod tests {
         }
         assert_eq!(v.scaled(0.0), GroundShade::NONE, "no strength, no field");
 
-        // The field moves with the draw: `p * s + o` in the device frame is the authored point.
+        // The field moves with the draw: `p * s + o` in the device frame is the authored point, and
+        // the vertical origin (not just the centre) moves with it.
         let (ox, oy, s) = (30.0, -40.0, 1.5);
         let moved = v.placed(ox, oy, s);
+        assert_eq!(moved.uniforms()[2][2], oy, "the placed field's vertical origin");
         for (x, y) in [(0.0, 0.0), (500.0, 190.0), (960.0, 540.0), (1800.0, 1040.0)] {
             assert!((moved.at(x * s + ox, y * s + oy) - v.at(x, y)).abs() < 1e-6, "({x},{y})");
         }
