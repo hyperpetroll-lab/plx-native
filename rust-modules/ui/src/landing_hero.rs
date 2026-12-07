@@ -4,7 +4,7 @@
 use super::hstack::Item;
 use super::vstack::{Anchor, VSpan, VStack};
 use super::widgets::{WashRamp, HERO_BASE_SCRIM_Y0};
-use super::{consts::SCR_H, theme, Rect};
+use super::{consts::{SCR_H, SCR_W}, theme, Rect};
 use plx_gfx::gfx::scrim::SideShade;
 
 pub const COL_W: f32 = theme::hero::TEXT_W;
@@ -37,10 +37,10 @@ pub fn hero_rows(title_h: f32, meta_h: f32, ratings_h: Option<f32>, synopsis_h: 
         Item::new(title_h),
         Item::new(meta_h).before(theme::space::SM),
         ratings_h.map_or(Item::absent(), |h| Item::new(h).before(theme::space::XS)),
-        synopsis_h.map_or(Item::absent(), |h| Item::new(h).before(theme::space::MD)),
+        synopsis_h.map_or(Item::absent(), |h| Item::new(h).before(theme::space::LG)),
         // TextView measures full leading boxes. Their trailing air belongs to the prose;
         // the proposal spends the larger block gap above it, not a second time below it.
-        Item::new(theme::hero::FACTS_H).before(if synopsis_h.is_some() { theme::space::SM } else { theme::space::MD }),
+        Item::new(theme::hero::FACTS_H).before(if synopsis_h.is_some() { theme::space::MD } else { theme::space::LG }),
         Item::new(0.0).before(theme::space::MD),
     ];
     let stack = VStack::new(&items, 0.0, Anchor::Top(title_bottom - title_h));
@@ -124,12 +124,27 @@ pub fn shelf_fade(tiles_top: f32, hero_a: f32) -> WashRamp {
     }
 }
 
-/// Home's fixed left shade and live shelf ramp use a single ink field, across both carousel art
-/// layers when the hero slides. The field stays put while title and controls move across it.
+/// The proposal's vignette (`gfx::scrim::SideShade::Vignette`): a bottom fade over the last quarter
+/// of the screen joined with a broad radial vignette centred above the hero's right third. The
+/// gains are the alphas, scaled by `strength` so a hero's fade rides on them continuously.
+fn vignette(strength: f32) -> SideShade {
+    let k = strength.clamp(0.0, 1.0);
+    SideShade::Vignette {
+        bottom_top: 0.25,
+        bottom_gain: 0.55 * k,
+        center: [SCR_W * 0.667, 0.0],
+        radius: 0.85 * SCR_W.max(SCR_H),
+        radial_gain: 0.80 * k,
+        fade: [0.5, 1.0],
+        screen: [SCR_W, SCR_H],
+    }
+}
+
+/// Home's vignette and live shelf ramp share a single ink field, across both carousel art layers
+/// when the hero slides. The field stays put while title and controls move across it.
 pub fn home_shade(shelf: WashRamp, hero_a: f32) -> crate::widgets::WashScrim {
     let k = hero_a.clamp(0.0, 1.0);
-    let side = SideShade::Box { horizontal: theme::shade::HOME_SIDE_X, vertical: theme::shade::HOME_SIDE_Y };
-    edge_wash(shelf, side, None, theme::shade::HOME_SIDE_A * k, k)
+    edge_wash(shelf, vignette(k), None, 1.0, k)
 }
 
 /// Detail's continuous edge shade. During the logo's move the left fade gives way to a shallow
@@ -263,13 +278,13 @@ mod tests {
         let with = hero_stack(120.0, 34.0, Some(72.0));
         assert_eq!(with.title.y + with.title.h, 566.0);
         assert_eq!(with.meta.y, 582.0);
-        assert_eq!(with.synopsis.unwrap().y, 640.0);
-        assert_eq!(with.facts.y, 728.0);
-        assert_eq!(with.actions.y, 776.0);
+        assert_eq!(with.synopsis.unwrap().y, 656.0);
+        assert_eq!(with.facts.y, 752.0);
+        assert_eq!(with.actions.y, 800.0);
         let bare = hero_stack(120.0, 34.0, None);
         assert!(bare.synopsis.is_none());
-        assert_eq!(bare.facts.y - (bare.meta.y + bare.meta.h), theme::space::MD);
-        assert_eq!(with.facts.y - bare.facts.y, 72.0 + theme::space::SM, "the synopsis block and its air are all an absent one gives back");
+        assert_eq!(bare.facts.y - (bare.meta.y + bare.meta.h), theme::space::LG);
+        assert_eq!(with.facts.y - bare.facts.y, 72.0 + theme::space::MD, "the synopsis block and its air are all an absent one gives back");
     }
 
     /// The owner's v2 ladder, pixel for pixel: an episode's one-line label tops out at 602 with the
@@ -298,7 +313,7 @@ mod tests {
     #[test]
     fn detail_ladder_is_not_home_ladder() {
         let detail = hero_rows(120.0, 34.0, Some(30.0), Some(72.0), 566.0);
-        assert_eq!((detail.title.y, detail.actions.y), (446.0, 814.0));
+        assert_eq!((detail.title.y, detail.actions.y), (446.0, 838.0));
         assert_ne!(home_rows(120.0, Some(72.0)).actions.y, detail.actions.y);
     }
 
@@ -308,14 +323,14 @@ mod tests {
             let rows = hero_rows(120.0, 34.0, ratings, Some(72.0), 566.0);
             let previous = rows.ratings.unwrap_or(rows.meta);
             let synopsis = rows.synopsis.unwrap();
-            assert_eq!(synopsis.y - (previous.y + previous.h), 24.0,
+            assert_eq!(synopsis.y - (previous.y + previous.h), 40.0,
                 "the proposal gives prose a full block gap above it");
-            assert_eq!(rows.facts.y - (synopsis.y + synopsis.h), 16.0,
+            assert_eq!(rows.facts.y - (synopsis.y + synopsis.h), 24.0,
                 "the synopsis line boxes already include trailing leading");
             assert_eq!(rows.actions.y - (rows.facts.y + rows.facts.h), 24.0);
             assert_eq!(rows.title.y + rows.title.h, 566.0);
-            assert_eq!(rows.facts.y, if ratings.is_some() { 766.0 } else { 728.0 });
-            assert_eq!(rows.actions.y, if ratings.is_some() { 814.0 } else { 776.0 });
+            assert_eq!(rows.facts.y, if ratings.is_some() { 790.0 } else { 752.0 });
+            assert_eq!(rows.actions.y, if ratings.is_some() { 838.0 } else { 800.0 });
         }
     }
 }

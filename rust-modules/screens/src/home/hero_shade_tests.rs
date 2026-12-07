@@ -68,20 +68,17 @@ fn the_shelf_fade_starts_at_the_first_shelfs_live_tile_top() {
 
 
 #[test]
-fn the_home_shade_is_anchored_to_the_edges_and_joins_without_a_dark_band() {
+fn the_home_shade_is_the_proposals_bottom_fade_and_radial_vignette() {
     let shelf = shelf_fade(SHELF_TOP, 1.0);
     let shade = home_shade(shelf, 1.0);
-    assert_eq!(shade.alpha(96.0, 0.0), 0.0);
-    assert_eq!(shade.alpha(96.0, 600.0), theme::shade::HOME_SIDE_A);
-    assert!(shade.alpha(600.0, 600.0) > 0.0);
-    assert_eq!(shade.alpha(SCR_W, 600.0), 0.0);
-    for y in 1..=1080 {
-        let y = y as f32;
-        assert!(shade.alpha(96.0, y) >= shade.alpha(96.0, y - 1.0) - 1e-6);
-        assert!((shade.alpha(SCR_W, y) - shelf.alpha(y)).abs() < 1e-6);
-    }
-    assert_eq!(shade.alpha(96.0, 1050.0), shade.alpha(SCR_W, 1050.0));
-    assert_eq!(home_shade(shelf_fade(SHELF_TOP, 0.0), 0.0).alpha(96.0, 600.0), 0.0);
+    // The bottom fade over the last quarter of the screen …
+    assert!(shade.alpha(960.0, 1079.0) > 0.5, "the bottom edge is dark");
+    // … and the broad radial vignette above the hero's right third …
+    assert!(shade.alpha(1280.0, 900.0) > 0.1, "the radial centre darkens the art");
+    // … both ride the hero's fade and are gone with it.
+    assert_eq!(home_shade(shelf_fade(SHELF_TOP, 0.0), 0.0).alpha(960.0, 1079.0), 0.0);
+    // The shelf ramp still reaches the caption line through the ink field.
+    assert!(shade.alpha(SCR_W, 1050.0) > 0.0);
 }
 
 /// **The pager is part of the page it belongs to and rides that page's slide.** (Owner, v0.10.0 rc1:

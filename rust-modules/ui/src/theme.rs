@@ -243,7 +243,7 @@ pub mod hero {
     pub const INK_SECONDARY: [f32; 4] = super::with_a(super::WHITE, 0.70);
     pub const INK_TERTIARY: [f32; 4] = super::with_a(super::WHITE, 0.50);
     /// Both full-bleed heroes use the same reading column in the proposal.
-    pub const TEXT_W: f32 = 840.0;
+    pub const TEXT_W: f32 = 943.0;
     /// Edition, kind, genres and content rating on the Detail hero: regular 24 px, as in the PDF.
     /// Home's hero draws no identity line (board CW-13 v2).
     pub const IDENTITY_SIZE: i32 = super::size::CAPTION;
@@ -308,10 +308,9 @@ pub mod shade {
     /// Inactive pagination dots still need contrast against the art.
     pub const PAGER_IDLE_A: f32 = 0.50;
 
-    /// Home starts feathering inside the copy column and keeps its right edge legible. Home's side
-    /// is still the box (`gfx::scrim::SideShade::Box`): its copy runs to x = 1039 and its right edge
-    /// must be clear above the shelf, and no ellipse with Detail's soft feather and a top-left no
-    /// higher than this box's holds the title's floor in that 880 px.
+    /// The box mode's tuned bounds (`gfx::scrim::SideShade::Box`): Home's copy runs to x = 1039 and
+    /// its right edge must be clear above the shelf. Home now draws the proposal's vignette
+    /// (`gfx::scrim::SideShade::Vignette`); these keep the box available and comparable.
     pub const HOME_SIDE_X: [f32; 2] = [850.0, 1650.0];
     /// Where the edge shade begins and reaches full strength down the screen.
     pub const HOME_SIDE_Y: [f32; 2] = [110.0, 405.0];

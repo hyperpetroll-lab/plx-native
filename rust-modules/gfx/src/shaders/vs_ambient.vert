@@ -56,12 +56,29 @@ uniform vec2 u_inka;
 // An edge field packs its side shade, three shelf stops, a soft join and a top fade; `scrim::SideShade`
 // and `scrim::EdgeShade::at` are the same arithmetic. The side is a box (u_sc[0] = horizontal and
 // vertical easing) or, when u_sc[4].z is 1, an ellipse about the corner u_sc[4].xy (u_sc[0] =
-// 1/reach semi-axes and min(reach)/feather).
+// 1/reach semi-axes and min(reach)/feather). When u_sc[4].z is 2 it is a screen vignette instead:
+// u_sc[0] = (bottom height as a fraction of the screen, bottom gain, radial gain, top-fade low),
+// u_sc[1] = (centre.xy, radius, top-fade high) and u_sc[2].xy = the screen the fractions read in.
 uniform vec4 u_sc[5];
 float scrim_alpha(vec2 px) {
   vec4 edge = u_sc[0];
   vec4 shelf = u_sc[1];
   vec4 ink = u_sc[2];
+  if (u_sc[4].z > 1.5) {
+    float bottom_top = u_sc[0].x;
+    float bottom_gain = u_sc[0].y;
+    float radial_gain = u_sc[0].z;
+    vec2 center = u_sc[1].xy;
+    float radius = max(u_sc[1].z, 1e-6);
+    vec2 scr = max(u_sc[2].xy, vec2(1.0));
+    float v = clamp(px.y / scr.y, 0.0, 1.0);
+    float bottom_t = bottom_top > 0.0 ? clamp((1.0 - v) / bottom_top, 0.0, 1.0) : 0.0;
+    float bottom_fade = (1.0 - bottom_t) * bottom_gain;
+    float r_norm = length(px - center) / radius;
+    float top_fade = mix(u_sc[0].w, u_sc[1].w, smoothstep(0.0, 0.6, v));
+    float radial = smoothstep(0.3, 0.95, r_norm) * radial_gain * top_fade;
+    return clamp(1.0 - (1.0 - bottom_fade) * (1.0 - radial), 0.0, 1.0);
+  }
   float upper;
   if (u_sc[4].z > 0.5) {
     vec2 q = vec2(px.x - u_sc[4].x, u_sc[4].y - px.y);
