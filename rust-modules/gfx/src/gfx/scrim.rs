@@ -236,6 +236,19 @@ impl SideShade {
         }
     }
 
+    /// The side's support's bounds: nothing at or right of `.0`, nothing at or above `.1`.
+    fn support(self) -> (f32, f32) {
+        match self {
+            SideShade::Box {
+                horizontal,
+                vertical,
+            } => (horizontal[1], vertical[0]),
+            SideShade::Ellipse { origin, reach, .. } => {
+                (origin[0] + reach[0], origin[1] - reach[1])
+            }
+        }
+    }
+
     fn placed(self, ox: f32, oy: f32, s: f32) -> Self {
         match self {
             SideShade::Box {
@@ -438,9 +451,6 @@ impl GroundShade {
     /// (`y_invariant`) across `rect = [x, y, w, h]`. Returns `(false, false)` for non-edge or
     /// empty (`None`) shades and non-finite inputs, and `(true, true)` for finite empty rects.
     pub fn edge_invariance(&self, rect: [f32; 4]) -> (bool, bool) {
-        if self.edge.is_some() {
-            return (false, false);
-        }
         let Some(edge) = self.edge else {
             return (false, false);
         };
@@ -538,8 +548,16 @@ impl GroundShade {
     /// scrim layer far from any copy) is skipped, which changes no pixel. [`GroundShade::NONE`]
     /// reaches nowhere.
     pub fn reaches(&self, rect: [f32; 4]) -> bool {
-        if self.edge.is_some() {
-            return true;
+        if let Some(edge) = self.edge {
+            let [x, y, _, h] = rect;
+            return y + h > edge.shelf[0].0
+                || (edge.peak > 0.0 && {
+                    let (right, top) = edge.side.support();
+                    x < right && y + h > top
+                })
+                || edge
+                    .top
+                    .is_some_and(|([_, end], peak)| peak > 0.0 && y < end);
         }
         self.blocks.iter().any(|b| b.reaches(rect))
     }
