@@ -78,6 +78,21 @@ float scrim_alpha(vec2 px) {
   vec4 edge = u_sc[0];
   vec4 shelf = u_sc[1];
   vec4 ink = u_sc[2];
+  if (u_sc[4].z > 1.5) {
+    float bottom_top = u_sc[0].x;
+    float bottom_gain = u_sc[0].y;
+    float radial_gain = u_sc[0].z;
+    vec2 center = u_sc[1].xy;
+    float radius = max(u_sc[1].z, 1e-6);
+    vec2 scr = max(u_sc[2].xy, vec2(1.0));
+    float v = clamp(px.y / scr.y, 0.0, 1.0);
+    float bottom_t = bottom_top > 0.0 ? clamp((1.0 - v) / bottom_top, 0.0, 1.0) : 0.0;
+    float bottom_fade = (1.0 - bottom_t) * bottom_gain;
+    float r_norm = length(px - center) / radius;
+    float top_fade = mix(u_sc[0].w, u_sc[1].w, smoothstep(0.0, 0.6, v));
+    float radial = smoothstep(0.3, 0.95, r_norm) * radial_gain * top_fade;
+    return clamp(1.0 - (1.0 - bottom_fade) * (1.0 - radial), 0.0, 1.0);
+  }
   float upper;
   if (u_sc[4].z > 0.5) {
     vec2 q = vec2(px.x - u_sc[4].x, u_sc[4].y - px.y);

@@ -259,7 +259,7 @@ impl SideShade {
     /// `min(reach) / feather`: how many units of `t` one unit of elliptical radius is (0 for a box).
     fn band(self) -> f32 {
         match self {
-            SideShade::Box { .. } => 0.0,
+            SideShade::Box { .. } | SideShade::Vignette { .. } => 0.0,
             SideShade::Ellipse { reach, feather, .. } => reach[0].min(reach[1]) / feather,
             SideShade::Vignette { .. } => 0.0,
         }
@@ -311,8 +311,9 @@ impl SideShade {
         }
     }
 
-    /// The shader's two vectors: `u_sc[0]` and `u_sc[4]`, whose `z` is 1 for an ellipse.
-    fn uniforms(self) -> ([f32; 4], [f32; 4]) {
+    /// The shader's vectors, `u_sc[0..=4]`, whose fifth `z` is the mode: 0 the box, 1 the ellipse
+    /// (corner `u_sc[4].xy`), 2 the vignette.
+    fn uniforms(self) -> [[f32; 4]; EDGE_VEC4S] {
         match self {
             SideShade::Box { horizontal: [left, right], vertical: [start, full] } => {
                 ([left, right, start, full], [0.0; 4])
@@ -373,7 +374,28 @@ impl EdgeShade {
     }
 
     fn scaled(self, k: f32) -> Self {
+        let side = match self.side {
+            SideShade::Vignette {
+                bottom_top,
+                bottom_gain,
+                center,
+                radius,
+                radial_gain,
+                fade,
+                screen,
+            } => SideShade::Vignette {
+                bottom_top,
+                bottom_gain: bottom_gain * k,
+                center,
+                radius,
+                radial_gain: radial_gain * k,
+                fade,
+                screen,
+            },
+            other => other,
+        };
         Self {
+            side,
             shelf: self.shelf.map(|(y, a)| (y, a * k)),
             top: self.top.map(|(bounds, peak)| (bounds, peak * k)),
             peak: self.peak * k,
@@ -478,6 +500,10 @@ impl GroundShade {
         let [x, y, w, h] = rect;
         if w <= 0.0 || h <= 0.0 {
             return (true, true);
+        }
+        // The vignette curves in both axes everywhere, so no cell may claim an invariance.
+        if matches!(edge.side, SideShade::Vignette { .. }) {
+            return (false, false);
         }
         let side_valid = match edge.side {
             SideShade::Box { horizontal: [left, right], vertical: [start, full] } => {
@@ -621,14 +647,14 @@ impl GroundShade {
                 return u;
             }
             let [(top, a), (mid, b), (foot, c)] = edge.shelf;
-            let (side, corner) = edge.side.uniforms();
-            u[0] = side;
+            let side = edge.side.uniforms();
+            u[0] = side[0];
             u[1] = [top, mid, foot, a];
             u[2] = [b, c, edge.peak, edge.join];
             if let Some(([start, end], peak)) = edge.top {
                 u[3] = [start, end, peak, 0.0];
             }
-            u[4] = corner;
+            u[4] = side[4];
             return u;
         }
         for (i, b) in self.blocks.iter().enumerate() {

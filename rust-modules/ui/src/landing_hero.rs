@@ -4,7 +4,7 @@
 use super::hstack::Item;
 use super::vstack::{Anchor, VSpan, VStack};
 use super::widgets::{WashRamp, HERO_BASE_SCRIM_Y0};
-use super::{consts::SCR_H, theme, Rect};
+use super::{consts::{SCR_H, SCR_W}, theme, Rect};
 use plx_gfx::gfx::scrim::SideShade;
 
 pub const COL_W: f32 = theme::hero::TEXT_W;
