@@ -64,7 +64,7 @@ float edge_alpha(vec2 px) {
 
 // 1. Bottom fade
   float from_bottom = 1.0 - v;
-  float bottom_top = 0.30;
+  float bottom_top = 0.25;
   float bottom_gain = 0.55;
   float bottom_t = clamp(from_bottom / bottom_top, 0.0, 1.0);
   float bottom_fade = (1.0 - bottom_t) * bottom_gain;
