@@ -50,6 +50,22 @@ pub const VEC4S: usize = 2 * MAX_BLOCKS;
 /// `vec4`s an [`EdgeShade`] takes in `u_sc`: side, shelf, ink, top fade, and ellipse origin/mode.
 pub const EDGE_VEC4S: usize = 5;
 
+/// `u_sc[4].z` when the edge field is a [`SideShade::Vignette`] (0 is a box, 1 an ellipse).
+pub const VIGNETTE_MODE: f32 = 2.0;
+
+/// The vignette's shape, in screen fractions (`vs_ambient.vert`'s `PLX_SCRIM_EDGE` block holds the
+/// same numbers and the same arithmetic): the bottom fade's reach up from the panel's foot, the two
+/// gains (the brightness knobs), the radial centre as a fraction of the screen's width, the radial
+/// reach as a fraction of the screen's longer side, and the two smoothstep ranges.
+const VIGNETTE_BOTTOM_TOP: f32 = 0.25;
+const VIGNETTE_BOTTOM_GAIN: f32 = 0.55;
+const VIGNETTE_RADIAL_GAIN: f32 = 0.80;
+const VIGNETTE_CENTER_X: f32 = 0.667;
+const VIGNETTE_RADIUS: f32 = 0.85;
+const VIGNETTE_TOP_RISE: [f32; 2] = [0.0, 0.6];
+const VIGNETTE_TOP_MIX: [f32; 2] = [0.5, 1.0];
+const VIGNETTE_RADIAL_RANGE: [f32; 2] = [0.3, 0.95];
+
 /// Pixels [`ShadeBlock::reaches`] errs on the reaching side of a block's support. The shader reads
 /// `feather` as the reciprocal it was handed (one rounding) and computes the distance in `f32` at
 /// coordinates of a few thousand, so its alpha can be a hair above 0 a hair past the closed form's
@@ -68,10 +84,7 @@ pub struct ShadeBlock {
 
 impl ShadeBlock {
     /// No shade anywhere: all zeros, which the shader evaluates to exactly `0.0` (module doc).
-    pub const NONE: ShadeBlock = ShadeBlock {
-        frame: [0.0; 4],
-        shape: [0.0; 4],
-    };
+    pub const NONE: ShadeBlock = ShadeBlock { frame: [0.0; 4], shape: [0.0; 4] };
 
     /// The block over `rect = (x, y, w, h)`: alpha `peak` inside it (corners rounded to `radius`,
     /// which is held to half its shorter side), falling to 0 over `feather` px beyond its edge.
@@ -88,10 +101,7 @@ impl ShadeBlock {
     /// The signed distance from `(x, y)` to the rounded rect's edge: negative inside it (clamped to
     /// the corner arcs' own inset), the shader's expression term for term.
     fn distance(&self, x: f32, y: f32) -> f32 {
-        let (dx, dy) = (
-            ((x - self.frame[0]).abs() - self.frame[2]).max(0.0),
-            ((y - self.frame[1]).abs() - self.frame[3]).max(0.0),
-        );
+        let (dx, dy) = (((x - self.frame[0]).abs() - self.frame[2]).max(0.0), ((y - self.frame[1]).abs() - self.frame[3]).max(0.0));
         (dx * dx + dy * dy).sqrt() - self.shape[0]
     }
 
@@ -123,12 +133,8 @@ impl ShadeBlock {
         let [x, y, w, h] = rect;
         // Per axis, the least `max(|p - c| - half, 0)` over `p` in `[lo, hi]`: how far the centre is
         // outside the interval, less the core's half extent, held at 0.
-        let gap =
-            |lo: f32, hi: f32, c: f32, half: f32| ((lo - c).max(c - hi).max(0.0) - half).max(0.0);
-        let (dx, dy) = (
-            gap(x, x + w, self.frame[0], self.frame[2]),
-            gap(y, y + h, self.frame[1], self.frame[3]),
-        );
+        let gap = |lo: f32, hi: f32, c: f32, half: f32| ((lo - c).max(c - hi).max(0.0) - half).max(0.0);
+        let (dx, dy) = (gap(x, x + w, self.frame[0], self.frame[2]), gap(y, y + h, self.frame[1], self.frame[3]));
         let nearest = (dx * dx + dy * dy).sqrt() - self.shape[0];
         // A NaN block is reached, as the shader would paint it.
         nearest.is_nan() || nearest < self.feather() + REACH_SLACK
@@ -138,10 +144,7 @@ impl ShadeBlock {
     pub fn rect(&self) -> ([f32; 4], f32) {
         let r = self.shape[0];
         let (hx, hy) = (self.frame[2] + r, self.frame[3] + r);
-        (
-            [self.frame[0] - hx, self.frame[1] - hy, 2.0 * hx, 2.0 * hy],
-            r,
-        )
+        ([self.frame[0] - hx, self.frame[1] - hy, 2.0 * hx, 2.0 * hy], r)
     }
 
     /// The block's feather in px.
@@ -157,12 +160,7 @@ impl ShadeBlock {
 
     /// The block moved to a device frame where `x_dev = x * s + o`.
     fn placed(mut self, ox: f32, oy: f32, s: f32) -> ShadeBlock {
-        self.frame = [
-            self.frame[0] * s + ox,
-            self.frame[1] * s + oy,
-            self.frame[2] * s,
-            self.frame[3] * s,
-        ];
+        self.frame = [self.frame[0] * s + ox, self.frame[1] * s + oy, self.frame[2] * s, self.frame[3] * s];
         self.shape[0] *= s;
         self.shape[1] /= s;
         self
@@ -175,11 +173,9 @@ pub enum SideShade {
     /// A separable product of a horizontal and a vertical smoothstep: `peak` left of
     /// `horizontal[0]` falling to nothing at `horizontal[1]`, nothing above `vertical[0]` rising to
     /// `peak` at `vertical[1]`. Its iso-lines run straight along both axes, so it reads as a plate
-    /// with a top edge and a right edge; Home keeps it, Detail left it (discussion #1460).
-    Box {
-        horizontal: [f32; 2],
-        vertical: [f32; 2],
-    },
+    /// with a top edge and a right edge; the box Home carried before its vignette, and Detail left it
+    /// (discussion #1460).
+    Box { horizontal: [f32; 2], vertical: [f32; 2] },
     /// **An ellipse about a corner** (`origin`, the screen's bottom-left on Detail). Exactly 0 on
     /// and outside the ellipse of semi-axes `reach` centred on `origin`, rising inward across a band
     /// `feather` px wide (measured along the shorter semi-axis, wider along the longer one) to hold
@@ -188,25 +184,43 @@ pub enum SideShade {
     /// `origin`, y pointing up). `d` is homogeneous, so its gradient is constant along a ray and at
     /// most `1 / min(reach)` anywhere: the side shade never changes faster than
     /// `1.5 * peak / feather` per px, in any direction, and every iso-line is a curve.
-    Ellipse {
-        origin: [f32; 2],
-        reach: [f32; 2],
-        feather: f32,
-    },
+    Ellipse { origin: [f32; 2], reach: [f32; 2], feather: f32 },
+    /// **The hero's bottom fade and radial vignette in one screen-space field** (the look this
+    /// branch ships): the panel darkened toward its foot over [`VIGNETTE_BOTTOM_TOP`] of the screen
+    /// and around a radial vignette centred at `(0.667 * screen.x, 0)` whose reach is
+    /// `0.85 * max(screen)` and whose weight rises toward the foot, the two composited
+    /// `1 - (1 - bottom) * (1 - radial)`. `screen` is the device panel (the field is screen-space, so
+    /// [`placed`](Self::placed) scales it with the draw), `center` and `radius` are that fraction of
+    /// it, and `bottom_gain` / `radial_gain` are the two brightness knobs
+    /// ([`vignette`](Self::vignette) sets them from one strength, and
+    /// [`scaled`](Self::scaled) fades them).
+    ///
+    /// **It ignores an [`EdgeShade`]'s shelf, top fade, peak and join**: the formula above is the
+    /// whole field, and its own gains are what a fade scales. That is why it is a mode of its own
+    /// rather than a fourth term of the joined field.
+    Vignette { screen: [f32; 2], center: [f32; 2], radius: f32, bottom_gain: f32, radial_gain: f32 },
 }
 
 impl SideShade {
+    /// **The vignette at `strength`** (0 to 1, held there): the panel's size in device pixels and the
+    /// two gains at their shape values times it.
+    pub fn vignette(screen: [f32; 2], strength: f32) -> Self {
+        let k = strength.clamp(0.0, 1.0);
+        let scr = [screen[0].max(1.0), screen[1].max(1.0)];
+        SideShade::Vignette {
+            screen: scr,
+            center: [scr[0] * VIGNETTE_CENTER_X, 0.0],
+            radius: VIGNETTE_RADIUS * scr[0].max(scr[1]),
+            bottom_gain: VIGNETTE_BOTTOM_GAIN * k,
+            radial_gain: VIGNETTE_RADIAL_GAIN * k,
+        }
+    }
+
     /// An ellipse whose feather fits inside it.
     pub fn ellipse(origin: [f32; 2], reach: [f32; 2], feather: f32) -> Self {
-        debug_assert!(
-            reach[0] > 0.0 && reach[1] > 0.0 && feather > 0.0 && feather <= reach[0].min(reach[1]),
-            "a feather inside a non-empty ellipse"
-        );
-        SideShade::Ellipse {
-            origin,
-            reach,
-            feather,
-        }
+        debug_assert!(reach[0] > 0.0 && reach[1] > 0.0 && feather > 0.0 && feather <= reach[0].min(reach[1]),
+            "a feather inside a non-empty ellipse");
+        SideShade::Ellipse { origin, reach, feather }
     }
 
     /// The side's share of `peak` at `(x, y)`, 0 to 1, from the same values the shader is handed
@@ -215,15 +229,29 @@ impl SideShade {
         let progress = |v: f32, lo: f32, hi: f32| ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
         let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
         match self {
-            SideShade::Box {
-                horizontal: [left, right],
-                vertical: [start, full],
-            } => (1.0 - smooth(progress(x, left, right))) * smooth(progress(y, start, full)),
+            SideShade::Box { horizontal: [left, right], vertical: [start, full] } => {
+                (1.0 - smooth(progress(x, left, right))) * smooth(progress(y, start, full))
+            }
             SideShade::Ellipse { origin, reach, .. } => {
                 let (qx, qy) = (x - origin[0], origin[1] - y);
                 let (ux, uy) = (qx * (1.0 / reach[0]), qy * (1.0 / reach[1]));
                 let d = (ux * ux + uy * uy).sqrt();
                 smooth(((1.0 - d) * self.band()).clamp(0.0, 1.0))
+            }
+            // `vs_ambient.vert`'s vignette branch, term for term.
+            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } => {
+                let v = (y / screen[1]).clamp(0.0, 1.0);
+                let bottom_t = ((1.0 - v) / VIGNETTE_BOTTOM_TOP).clamp(0.0, 1.0);
+                let bottom = (1.0 - bottom_t) * bottom_gain;
+                let (dx, dy) = (x - center[0], y - center[1]);
+                let r = (dx * dx + dy * dy).sqrt() / radius;
+                let top = VIGNETTE_TOP_MIX[0]
+                    + (VIGNETTE_TOP_MIX[1] - VIGNETTE_TOP_MIX[0])
+                        * smooth(progress(v, VIGNETTE_TOP_RISE[0], VIGNETTE_TOP_RISE[1]));
+                let radial = smooth(progress(r, VIGNETTE_RADIAL_RANGE[0], VIGNETTE_RADIAL_RANGE[1]))
+                    * radial_gain
+                    * top;
+                (1.0 - (1.0 - bottom) * (1.0 - radial)).clamp(0.0, 1.0)
             }
         }
     }
@@ -233,39 +261,52 @@ impl SideShade {
         match self {
             SideShade::Box { .. } => 0.0,
             SideShade::Ellipse { reach, feather, .. } => reach[0].min(reach[1]) / feather,
+            SideShade::Vignette { .. } => 0.0,
         }
     }
 
     /// The side's support's bounds: nothing at or right of `.0`, nothing at or above `.1`.
     fn support(self) -> (f32, f32) {
         match self {
-            SideShade::Box {
-                horizontal,
-                vertical,
-            } => (horizontal[1], vertical[0]),
-            SideShade::Ellipse { origin, reach, .. } => {
-                (origin[0] + reach[0], origin[1] - reach[1])
-            }
+            SideShade::Box { horizontal, vertical } => (horizontal[1], vertical[0]),
+            SideShade::Ellipse { origin, reach, .. } => (origin[0] + reach[0], origin[1] - reach[1]),
+            // The vignette covers the panel, so its support is all of it.
+            SideShade::Vignette { .. } => (f32::INFINITY, f32::NEG_INFINITY),
+        }
+    }
+
+    /// The side's gains times `k`: the vignette's two knobs, and nothing for the box and the ellipse
+    /// (their strength is [`EdgeShade`]'s `peak`).
+    fn scaled(self, k: f32) -> Self {
+        match self {
+            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } => SideShade::Vignette {
+                screen,
+                center,
+                radius,
+                bottom_gain: bottom_gain * k,
+                radial_gain: radial_gain * k,
+            },
+            other => other,
         }
     }
 
     fn placed(self, ox: f32, oy: f32, s: f32) -> Self {
         match self {
-            SideShade::Box {
-                horizontal,
-                vertical,
-            } => SideShade::Box {
+            SideShade::Box { horizontal, vertical } => SideShade::Box {
                 horizontal: horizontal.map(|x| x * s + ox),
                 vertical: vertical.map(|y| y * s + oy),
             },
-            SideShade::Ellipse {
-                origin,
-                reach,
-                feather,
-            } => SideShade::Ellipse {
+            SideShade::Ellipse { origin, reach, feather } => SideShade::Ellipse {
                 origin: [origin[0] * s + ox, origin[1] * s + oy],
                 reach: reach.map(|a| a * s),
                 feather: feather * s,
+            },
+            SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } => SideShade::Vignette {
+                screen: screen.map(|a| a * s),
+                center: [center[0] * s + ox, center[1] * s + oy],
+                radius: radius * s,
+                bottom_gain,
+                radial_gain,
             },
         }
     }
@@ -273,14 +314,14 @@ impl SideShade {
     /// The shader's two vectors: `u_sc[0]` and `u_sc[4]`, whose `z` is 1 for an ellipse.
     fn uniforms(self) -> ([f32; 4], [f32; 4]) {
         match self {
-            SideShade::Box {
-                horizontal: [left, right],
-                vertical: [start, full],
-            } => ([left, right, start, full], [0.0; 4]),
-            SideShade::Ellipse { origin, reach, .. } => (
-                [1.0 / reach[0], 1.0 / reach[1], self.band(), 0.0],
-                [origin[0], origin[1], 1.0, 0.0],
-            ),
+            SideShade::Box { horizontal: [left, right], vertical: [start, full] } => {
+                ([left, right, start, full], [0.0; 4])
+            }
+            SideShade::Ellipse { origin, reach, .. } => {
+                ([1.0 / reach[0], 1.0 / reach[1], self.band(), 0.0], [origin[0], origin[1], 1.0, 0.0])
+            }
+            // The vignette packs all five vectors itself, in `GroundShade::uniforms`.
+            SideShade::Vignette { .. } => ([0.0; 4], [0.0, 0.0, VIGNETTE_MODE, 0.0]),
         }
     }
 }
@@ -300,30 +341,27 @@ impl EdgeShade {
     /// The side shade at `peak`, an optional full-width top fade given as its vertical bounds and
     /// peak alpha, and the shelf ramp. The top fade's alpha and the side alpha can crossfade before
     /// the lower ramp joins them.
-    pub fn new(
-        side: SideShade,
-        top: Option<([f32; 2], f32)>,
-        shelf: [(f32, f32); 3],
-        peak: f32,
-        join: f32,
-    ) -> Self {
-        Self {
-            side,
-            top,
-            shelf,
-            peak,
-            join,
-        }
+    pub fn new(side: SideShade, top: Option<([f32; 2], f32)>, shelf: [(f32, f32); 3], peak: f32, join: f32) -> Self {
+        Self { side, top, shelf, peak, join }
+    }
+
+    /// **The screen-space vignette at `strength`**: a whole field of its own, not joined with a shelf
+    /// or a top fade ([`SideShade::Vignette`]).
+    pub fn vignette(screen: [f32; 2], strength: f32) -> Self {
+        Self { side: SideShade::vignette(screen, strength), top: None, shelf: [(0.0, 0.0); 3], peak: 0.0, join: 0.0 }
     }
 
     fn at(self, x: f32, y: f32) -> f32 {
+        // The vignette IS the field: no shelf, no top fade, no peak to join.
+        if matches!(self.side, SideShade::Vignette { .. }) {
+            return self.side.at(x, y);
+        }
         let progress = |v: f32, lo: f32, hi: f32| ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
         let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
         let side = self.peak * self.side.at(x, y);
-        let upper = side
-            + self.top.map_or(0.0, |([start, end], peak)| {
-                peak * (1.0 - smooth(progress(y, start, end)))
-            });
+        let upper = side + self.top.map_or(0.0, |([start, end], peak)| {
+            peak * (1.0 - smooth(progress(y, start, end)))
+        });
         let [(top, a), (mid, b), (foot, c)] = self.shelf;
         let shelf = if y < mid {
             a + (b - a) * progress(y, top, mid)
@@ -340,16 +378,15 @@ impl EdgeShade {
             top: self.top.map(|(bounds, peak)| (bounds, peak * k)),
             peak: self.peak * k,
             join: self.join * k,
-            ..self
+            // The vignette's strength is its own two gains; `peak` and `join` stay 0 for it.
+            side: self.side.scaled(k),
         }
     }
 
     fn placed(self, ox: f32, oy: f32, s: f32) -> Self {
         Self {
             side: self.side.placed(ox, oy, s),
-            top: self
-                .top
-                .map(|(bounds, peak)| (bounds.map(|y| y * s + oy), peak)),
+            top: self.top.map(|(bounds, peak)| (bounds.map(|y| y * s + oy), peak)),
             shelf: self.shelf.map(|(y, a)| (y * s + oy, a)),
             ..self
         }
@@ -366,17 +403,11 @@ pub struct GroundShade {
 
 impl GroundShade {
     /// No shade: all zeros, which the shader evaluates to exactly `0.0` (module doc).
-    pub const NONE: GroundShade = GroundShade {
-        blocks: [ShadeBlock::NONE; MAX_BLOCKS],
-        edge: None,
-    };
+    pub const NONE: GroundShade = GroundShade { blocks: [ShadeBlock::NONE; MAX_BLOCKS], edge: None };
 
     /// A continuous field in place of the content blocks.
     pub fn from_edge(edge: EdgeShade) -> Self {
-        Self {
-            edge: Some(edge),
-            ..Self::NONE
-        }
+        Self { edge: Some(edge), ..Self::NONE }
     }
 
     /// True when this shade carries neither an edge field nor any live block (`NONE`, or scaled to 0).
@@ -393,11 +424,7 @@ impl GroundShade {
     /// blocks variants). The edge field has its own layout, `u_sc[0..=4]`, with `u_sc[4].z` the side
     /// mode (0 the box, 1 the ellipse, whose corner is `u_sc[4].xy`).
     pub fn shader_count(&self) -> f32 {
-        if self.edge.is_some() {
-            -1.0
-        } else {
-            self.live() as f32
-        }
+        if self.edge.is_some() { -1.0 } else { self.live() as f32 }
     }
 
     /// The shade of `blocks` (at most [`MAX_BLOCKS`]; a longer list is a bug in the caller, not a
@@ -405,10 +432,7 @@ impl GroundShade {
     /// (a stable partition, which changes nothing for a list of live blocks): that is what makes
     /// [`live`](Self::live) a prefix the shader can stop at.
     pub fn from_blocks(blocks: &[ShadeBlock]) -> GroundShade {
-        assert!(
-            blocks.len() <= MAX_BLOCKS,
-            "a ground shade carries at most {MAX_BLOCKS} blocks"
-        );
+        assert!(blocks.len() <= MAX_BLOCKS, "a ground shade carries at most {MAX_BLOCKS} blocks");
         let mut s = GroundShade::NONE;
         let live = blocks.iter().filter(|b| b.peak() > 0.0);
         let unused = blocks.iter().filter(|b| !(b.peak() > 0.0));
@@ -425,10 +449,7 @@ impl GroundShade {
     /// a prefix); counting to the last keeps it right for any other order, at worst running a
     /// dead block.
     pub fn live(&self) -> usize {
-        self.blocks
-            .iter()
-            .rposition(|b| b.peak() > 0.0)
-            .map_or(0, |i| i + 1)
+        self.blocks.iter().rposition(|b| b.peak() > 0.0).map_or(0, |i| i + 1)
     }
 
     /// The live blocks (peak above 0).
@@ -441,10 +462,7 @@ impl GroundShade {
         if let Some(edge) = self.edge {
             return edge.at(x, y);
         }
-        1.0 - self
-            .blocks
-            .iter()
-            .fold(1.0, |keep, b| keep * (1.0 - b.at(x, y)))
+        1.0 - self.blocks.iter().fold(1.0, |keep, b| keep * (1.0 - b.at(x, y)))
     }
 
     /// Whether an [`EdgeShade`] field is independent of `x` (`x_invariant`) and/or `y`
@@ -462,15 +480,10 @@ impl GroundShade {
             return (true, true);
         }
         let side_valid = match edge.side {
-            SideShade::Box {
-                horizontal: [left, right],
-                vertical: [start, full],
-            } => left.is_finite() && right.is_finite() && start.is_finite() && full.is_finite(),
-            SideShade::Ellipse {
-                origin: [ox, oy],
-                reach: [rx, ry],
-                feather,
-            } => {
+            SideShade::Box { horizontal: [left, right], vertical: [start, full] } => {
+                left.is_finite() && right.is_finite() && start.is_finite() && full.is_finite()
+            }
+            SideShade::Ellipse { origin: [ox, oy], reach: [rx, ry], feather } => {
                 ox.is_finite()
                     && oy.is_finite()
                     && rx.is_finite()
@@ -479,42 +492,36 @@ impl GroundShade {
                     && rx > 0.0
                     && ry > 0.0
             }
+            // The vignette varies in both axes over the panel, everywhere.
+            SideShade::Vignette { .. } => false,
         };
         if !side_valid {
             return (false, false);
         }
         let side_zero = edge.peak <= 0.0
             || match edge.side {
-                SideShade::Box {
-                    horizontal: [_, right],
-                    vertical: [start, _],
-                } => x >= right || y + h <= start,
-                SideShade::Ellipse {
-                    origin: [ox, oy],
-                    reach: [rx, ry],
-                    ..
-                } => {
+                SideShade::Box { horizontal: [_, right], vertical: [start, _] } => {
+                    x >= right || y + h <= start
+                }
+                SideShade::Ellipse { origin: [ox, oy], reach: [rx, ry], .. } => {
                     let dx = (x - ox).max(ox - (x + w)).max(0.0) / rx;
                     let dy = (y - oy).max(oy - (y + h)).max(0.0) / ry;
                     dx * dx + dy * dy >= 1.0
                 }
+                SideShade::Vignette { .. } => false,
             };
         let side_flat = edge.peak > 0.0
             && match edge.side {
-                SideShade::Box {
-                    horizontal: [left, _],
-                    vertical: [_, full],
-                } => x + w <= left && y >= full,
-                SideShade::Ellipse {
-                    origin: [ox, oy],
-                    reach: [rx, ry],
-                    feather,
-                } => {
+                SideShade::Box { horizontal: [left, _], vertical: [_, full] } => {
+                    x + w <= left && y >= full
+                }
+                SideShade::Ellipse { origin: [ox, oy], reach: [rx, ry], feather } => {
                     let dx = (x - ox).abs().max((x + w - ox).abs()) / rx;
                     let dy = (oy - y).abs().max((oy - (y + h)).abs()) / ry;
                     let inner = 1.0 - feather / rx.min(ry);
                     inner > 0.0 && (dx * dx + dy * dy).sqrt() <= inner
                 }
+                SideShade::Vignette { .. } => false,
             };
         let x_invariant = side_zero
             || side_flat
@@ -549,15 +556,15 @@ impl GroundShade {
     /// reaches nowhere.
     pub fn reaches(&self, rect: [f32; 4]) -> bool {
         if let Some(edge) = self.edge {
+            if let SideShade::Vignette { bottom_gain, radial_gain, .. } = edge.side {
+                // The panel-wide field: it can be above 0 anywhere its gains are, and a shade faded
+                // to nothing is not reached anywhere.
+                return bottom_gain > 0.0 || radial_gain > 0.0;
+            }
             let [x, y, _, h] = rect;
             return y + h > edge.shelf[0].0
-                || (edge.peak > 0.0 && {
-                    let (right, top) = edge.side.support();
-                    x < right && y + h > top
-                })
-                || edge
-                    .top
-                    .is_some_and(|([_, end], peak)| peak > 0.0 && y < end);
+                || (edge.peak > 0.0 && { let (right, top) = edge.side.support(); x < right && y + h > top })
+                || edge.top.is_some_and(|([_, end], peak)| peak > 0.0 && y < end);
         }
         self.blocks.iter().any(|b| b.reaches(rect))
     }
@@ -574,8 +581,7 @@ impl GroundShade {
         let [x, y, w, h] = rect;
         // both edges from the rect and the row index, as the shader's `a_pos.y * u_rect.w` places them
         let edge = |j: usize| y + h * j as f32 / rows as f32;
-        let mut reached =
-            (0..rows).filter(|&j| self.reaches([x, edge(j), w, edge(j + 1) - edge(j)]));
+        let mut reached = (0..rows).filter(|&j| self.reaches([x, edge(j), w, edge(j + 1) - edge(j)]));
         let first = reached.next()?;
         Some(first..reached.last().unwrap_or(first) + 1)
     }
@@ -583,13 +589,8 @@ impl GroundShade {
     /// Every block's peak times `k` (a hero fade, a painter's alpha): each block, then stacked — not
     /// the stack times `k`.
     pub fn scaled(self, k: f32) -> GroundShade {
-        if k <= 0.0 {
-            return Self::NONE;
-        }
-        GroundShade {
-            blocks: self.blocks.map(|b| b.scaled(k)),
-            edge: self.edge.map(|edge| edge.scaled(k)),
-        }
+        if k <= 0.0 { return Self::NONE; }
+        GroundShade { blocks: self.blocks.map(|b| b.scaled(k)), edge: self.edge.map(|edge| edge.scaled(k)) }
     }
 
     /// The shade moved to the device frame a draw lands in, where an authored point `p` is at
@@ -601,13 +602,7 @@ impl GroundShade {
             return self;
         }
         GroundShade {
-            blocks: self.blocks.map(|b| {
-                if b.peak() > 0.0 {
-                    b.placed(ox, oy, s)
-                } else {
-                    b
-                }
-            }),
+            blocks: self.blocks.map(|b| if b.peak() > 0.0 { b.placed(ox, oy, s) } else { b }),
             edge: self.edge.map(|edge| edge.placed(ox, oy, s)),
         }
     }
@@ -617,6 +612,14 @@ impl GroundShade {
     pub fn uniforms(&self) -> [[f32; 4]; VEC4S] {
         let mut u = [[0.0; 4]; VEC4S];
         if let Some(edge) = self.edge {
+            if let SideShade::Vignette { screen, center, radius, bottom_gain, radial_gain } = edge.side {
+                u[0] = [screen[0], screen[1], VIGNETTE_BOTTOM_TOP, bottom_gain];
+                u[1] = [center[0], center[1], radius, radial_gain];
+                u[2] = [VIGNETTE_RADIAL_RANGE[0], VIGNETTE_RADIAL_RANGE[1], VIGNETTE_TOP_RISE[0], VIGNETTE_TOP_RISE[1]];
+                u[3] = [VIGNETTE_TOP_MIX[0], VIGNETTE_TOP_MIX[1], 0.0, 0.0];
+                u[4] = [0.0, 0.0, VIGNETTE_MODE, 0.0];
+                return u;
+            }
             let [(top, a), (mid, b), (foot, c)] = edge.shelf;
             let (side, corner) = edge.side.uniforms();
             u[0] = side;
@@ -652,10 +655,7 @@ impl GroundShade {
         let mut worst = 0.0f32;
         for cj in 0..rows {
             for ci in 0..cols {
-                let (cx, cy) = (
-                    rx + rw * ci as f32 / cols as f32,
-                    ry + rh * cj as f32 / rows as f32,
-                );
+                let (cx, cy) = (rx + rw * ci as f32 / cols as f32, ry + rh * cj as f32 / rows as f32);
                 let (cw, ch) = (rw / cols as f32, rh / rows as f32);
                 let at = |u: f32, v: f32| self.at(cx + u * cw, cy + v * ch);
                 for tri in mesh.chunks(6) {
@@ -665,10 +665,7 @@ impl GroundShade {
                         for j in 0..=(4 - i) {
                             let (a, b) = (i as f32 / 4.0, j as f32 / 4.0);
                             let c = 1.0 - a - b;
-                            let (u, v) = (
-                                a * p0.0 + b * p1.0 + c * p2.0,
-                                a * p0.1 + b * p1.1 + c * p2.1,
-                            );
+                            let (u, v) = (a * p0.0 + b * p1.0 + c * p2.0, a * p0.1 + b * p1.1 + c * p2.1);
                             worst = worst.max((a * f0 + b * f1 + c * f2 - at(u, v)).abs());
                         }
                     }
@@ -687,16 +684,11 @@ impl GroundShade {
     pub fn painted_at(&self, rect: [f32; 4], cols: usize, rows: usize, x: f32, y: f32) -> f32 {
         let [rx, ry, rw, rh] = rect;
         let (cw, ch) = (rw / cols as f32, rh / rows as f32);
-        let cell = |p: f32, o: f32, len: f32, n: usize| {
-            (((p - o) / len).floor().max(0.0) as usize).min(n - 1)
-        };
+        let cell = |p: f32, o: f32, len: f32, n: usize| (((p - o) / len).floor().max(0.0) as usize).min(n - 1);
         let (ci, cj) = (cell(x, rx, cw, cols), cell(y, ry, ch, rows));
         let (cx, cy) = (rx + cw * ci as f32, ry + ch * cj as f32);
         let n = super::FIELD_N as f32;
-        let (u, v) = (
-            ((x - cx) / cw * n).clamp(0.0, n),
-            ((y - cy) / ch * n).clamp(0.0, n),
-        );
+        let (u, v) = (((x - cx) / cw * n).clamp(0.0, n), ((y - cy) / ch * n).clamp(0.0, n));
         let (i, j) = (u.floor().min(n - 1.0), v.floor().min(n - 1.0));
         let (s, t) = (u - i, v - j);
         let at = |di: f32, dj: f32| self.at(cx + (i + di) / n * cw, cy + (j + dj) / n * ch);
@@ -721,36 +713,16 @@ mod tests {
     fn a_block_holds_its_peak_inside_and_feathers_to_exactly_nothing() {
         let b = card();
         assert_eq!(b.at(400.0, 350.0), 0.6, "the centre");
-        assert_eq!(
-            b.at(200.0, 300.0 + 100.0 * 0.5),
-            0.6,
-            "an edge midpoint is still inside"
-        );
-        assert_eq!(
-            b.at(200.0 + 24.0 * 0.3, 300.0 + 24.0 * 0.3),
-            0.6,
-            "inside the rounded corner's arc"
-        );
-        assert!(
-            (b.at(200.0 - 60.0, 350.0) - 0.3).abs() < 1e-6,
-            "half the feather out is half the peak"
-        );
+        assert_eq!(b.at(200.0, 300.0 + 100.0 * 0.5), 0.6, "an edge midpoint is still inside");
+        assert_eq!(b.at(200.0 + 24.0 * 0.3, 300.0 + 24.0 * 0.3), 0.6, "inside the rounded corner's arc");
+        assert!((b.at(200.0 - 60.0, 350.0) - 0.3).abs() < 1e-6, "half the feather out is half the peak");
         assert_eq!(b.at(200.0 - 120.0, 350.0), 0.0, "the feather's end");
         assert_eq!(b.at(0.0, 0.0), 0.0, "far away");
         // monotone non-increasing away from the edge, in every direction
-        for dir in [
-            (1.0f32, 0.0f32),
-            (-1.0, 0.0),
-            (0.0, 1.0),
-            (0.0, -1.0),
-            (0.7, 0.7),
-        ] {
+        for dir in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, 0.7)] {
             let mut prev = f32::INFINITY;
             for i in 0..=140 {
-                let a = b.at(
-                    400.0 + dir.0 * (200.0 + i as f32),
-                    350.0 + dir.1 * (50.0 + i as f32),
-                );
+                let a = b.at(400.0 + dir.0 * (200.0 + i as f32), 350.0 + dir.1 * (50.0 + i as f32));
                 assert!(a <= prev + 1e-7, "{dir:?} step {i}: {prev} -> {a}");
                 prev = a;
             }
@@ -761,47 +733,23 @@ mod tests {
     fn a_corner_is_rounded_not_square() {
         let b = card();
         // the square corner's own point is outside the rounded rect, so it has begun to fall
-        assert!(
-            b.at(200.0, 300.0) < 0.6,
-            "the sharp corner is cut by its radius"
-        );
-        assert_eq!(
-            b.at(200.0, 300.0 + 24.0),
-            0.6,
-            "…and the arc's tangent point is not"
-        );
+        assert!(b.at(200.0, 300.0) < 0.6, "the sharp corner is cut by its radius");
+        assert_eq!(b.at(200.0, 300.0 + 24.0), 0.6, "…and the arc's tangent point is not");
     }
 
     #[test]
     fn edge_shade_translates_and_scales_with_its_painter() {
         for side in [
-            SideShade::Box {
-                horizontal: [280.0, 960.0],
-                vertical: [110.0, 405.0],
-            },
+            SideShade::Box { horizontal: [280.0, 960.0], vertical: [110.0, 405.0] },
             SideShade::ellipse([0.0, 1080.0], [960.0, 970.0], 300.0),
         ] {
-            let edge = EdgeShade::new(
-                side,
-                Some(([20.0, 260.0], 0.32)),
-                [(768.0, 0.0), (886.0, 0.25), (1012.0, 0.93)],
-                0.59,
-                0.10,
-            );
+            let edge = EdgeShade::new(side, Some(([20.0, 260.0], 0.32)),
+                [(768.0, 0.0), (886.0, 0.25), (1012.0, 0.93)], 0.59, 0.10);
             let shade = GroundShade::from_edge(edge);
             assert_eq!(shade.shader_count(), -1.0);
             let moved = shade.scaled(0.5).placed(13.0, -40.0, 0.75);
-            for (x, y) in [
-                (0.0, 0.0),
-                (500.0, 190.0),
-                (250.0, 580.0),
-                (250.0, 950.0),
-                (1900.0, 1040.0),
-            ] {
-                assert!(
-                    (moved.at(x * 0.75 + 13.0, y * 0.75 - 40.0) - shade.at(x, y) * 0.5).abs()
-                        < 1e-6
-                );
+            for (x, y) in [(0.0, 0.0), (500.0, 190.0), (250.0, 580.0), (250.0, 950.0), (1900.0, 1040.0)] {
+                assert!((moved.at(x * 0.75 + 13.0, y * 0.75 - 40.0) - shade.at(x, y) * 0.5).abs() < 1e-6);
             }
             assert_eq!(shade.scaled(0.0), GroundShade::NONE);
             assert!(shade.reaches([1000.0, 150.0, 500.0, 100.0]));
@@ -813,12 +761,7 @@ mod tests {
 
     #[test]
     fn none_is_exactly_zero_everywhere() {
-        for (x, y) in [
-            (0.0, 0.0),
-            (560.0, 590.0),
-            (1919.0, 1079.0),
-            (-30.0, 5000.0),
-        ] {
+        for (x, y) in [(0.0, 0.0), (560.0, 590.0), (1919.0, 1079.0), (-30.0, 5000.0)] {
             assert_eq!(GroundShade::NONE.at(x, y), 0.0);
         }
         assert_eq!(GroundShade::NONE.uniforms(), [[0.0; 4]; VEC4S]);
@@ -835,12 +778,8 @@ mod tests {
         let s = {
             // the shader's own arithmetic over the all-zero uniforms, term for term
             let term = |i: usize, px: [f32; 2]| {
-                let (dx, dy) = (
-                    ((px[0] - u[2 * i][0]).abs() - u[2 * i][2]).max(0.0),
-                    ((px[1] - u[2 * i][1]).abs() - u[2 * i][3]).max(0.0),
-                );
-                let t = (((dx * dx + dy * dy).sqrt() - u[2 * i + 1][0]) * u[2 * i + 1][1])
-                    .clamp(0.0, 1.0);
+                let (dx, dy) = (((px[0] - u[2 * i][0]).abs() - u[2 * i][2]).max(0.0), ((px[1] - u[2 * i][1]).abs() - u[2 * i][3]).max(0.0));
+                let t = (((dx * dx + dy * dy).sqrt() - u[2 * i + 1][0]) * u[2 * i + 1][1]).clamp(0.0, 1.0);
                 u[2 * i + 1][2] * (1.0 - t * t * (3.0 - 2.0 * t))
             };
             (0..MAX_BLOCKS).fold(1.0f32, |keep, i| keep * (1.0 - term(i, [960.0, 540.0])))
@@ -849,11 +788,7 @@ mod tests {
         let s = 1.0 - s;
         for i in 0..=1000 {
             let inka = i as f32 / 1000.0;
-            assert_eq!(
-                (inka * (1.0 - s) + 1.0 * s).to_bits(),
-                inka.to_bits(),
-                "inka={inka}"
-            );
+            assert_eq!((inka * (1.0 - s) + 1.0 * s).to_bits(), inka.to_bits(), "inka={inka}");
         }
     }
 
@@ -879,8 +814,7 @@ mod tests {
         for k in [0.0, 0.3, 1.0] {
             let ks = s.scaled(k);
             for (x, y) in [(10.0, 10.0), (300.0, 640.0), (600.0, 700.0)] {
-                let want =
-                    1.0 - (1.0 - k * s.blocks[0].at(x, y)) * (1.0 - k * s.blocks[1].at(x, y));
+                let want = 1.0 - (1.0 - k * s.blocks[0].at(x, y)) * (1.0 - k * s.blocks[1].at(x, y));
                 assert!((ks.at(x, y) - want).abs() < 1e-6, "k={k} ({x},{y})");
             }
         }
@@ -892,23 +826,10 @@ mod tests {
         let s = sample();
         let (ox, oy, k) = (30.0, -40.0, 1.5);
         let p = s.placed(ox, oy, k);
-        for (x, y) in [
-            (0.0, 0.0),
-            (300.0, 540.0),
-            (600.0, 700.0),
-            (1500.0, 200.0),
-            (96.0 - 60.0, 560.0),
-        ] {
-            assert!(
-                (p.at(x * k + ox, y * k + oy) - s.at(x, y)).abs() < 1e-5,
-                "({x},{y})"
-            );
+        for (x, y) in [(0.0, 0.0), (300.0, 540.0), (600.0, 700.0), (1500.0, 200.0), (96.0 - 60.0, 560.0)] {
+            assert!((p.at(x * k + ox, y * k + oy) - s.at(x, y)).abs() < 1e-5, "({x},{y})");
         }
-        assert_eq!(
-            GroundShade::NONE.placed(ox, oy, k),
-            GroundShade::NONE,
-            "no shade stays no shade"
-        );
+        assert_eq!(GroundShade::NONE.placed(ox, oy, k), GroundShade::NONE, "no shade stays no shade");
     }
 
     #[test]
@@ -937,10 +858,7 @@ mod tests {
         for (ci, cj) in [(0usize, 0usize), (1, 2), (3, 3)] {
             for (i, j) in [(0.0f32, 0.0f32), (5.0, 7.0), (16.0, 16.0)] {
                 let (x, y) = ((ci as f32 + i / n) * 480.0, (cj as f32 + j / n) * 270.0);
-                assert!(
-                    (s.painted_at(panel, 4, 4, x, y) - s.at(x, y)).abs() < 1e-5,
-                    "vertex ({x},{y})"
-                );
+                assert!((s.painted_at(panel, 4, 4, x, y) - s.at(x, y)).abs() < 1e-5, "vertex ({x},{y})");
             }
         }
         let bound = s.mesh_error(panel, 4, 4);
@@ -952,10 +870,7 @@ mod tests {
             }
         }
         assert!(worst <= bound + 1e-5, "{worst} vs the mesh error {bound}");
-        assert!(
-            worst > 0.0,
-            "the premise: the mesh is not exact between vertices"
-        );
+        assert!(worst > 0.0, "the premise: the mesh is not exact between vertices");
     }
 
     /// The shader's stack, term for term, over `s`'s uniforms: the first `s.live()` blocks, as
@@ -963,12 +878,8 @@ mod tests {
     fn shader_alpha(s: &GroundShade, px: [f32; 2]) -> f32 {
         let u = s.uniforms();
         let term = |i: usize| {
-            let (dx, dy) = (
-                ((px[0] - u[2 * i][0]).abs() - u[2 * i][2]).max(0.0),
-                ((px[1] - u[2 * i][1]).abs() - u[2 * i][3]).max(0.0),
-            );
-            let t =
-                (((dx * dx + dy * dy).sqrt() - u[2 * i + 1][0]) * u[2 * i + 1][1]).clamp(0.0, 1.0);
+            let (dx, dy) = (((px[0] - u[2 * i][0]).abs() - u[2 * i][2]).max(0.0), ((px[1] - u[2 * i][1]).abs() - u[2 * i][3]).max(0.0));
+            let t = (((dx * dx + dy * dy).sqrt() - u[2 * i + 1][0]) * u[2 * i + 1][1]).clamp(0.0, 1.0);
             u[2 * i + 1][2] * (1.0 - t * t * (3.0 - 2.0 * t))
         };
         let n = s.live() as f32;
@@ -989,47 +900,24 @@ mod tests {
     #[test]
     fn the_shader_runs_exactly_the_live_blocks_which_are_a_prefix() {
         assert_eq!(GroundShade::NONE.live(), 0);
-        assert_eq!(
-            GroundShade::NONE.uniforms(),
-            [[0.0; 4]; VEC4S],
-            "and packs nothing"
-        );
+        assert_eq!(GroundShade::NONE.uniforms(), [[0.0; 4]; VEC4S], "and packs nothing");
         assert_eq!(sample().live(), 2);
         assert_eq!(sample().scaled(0.0).live(), 0, "a hero faded to nothing");
         assert_eq!(sample().scaled(0.5).live(), 2);
         assert_eq!(sample().placed(30.0, -40.0, 1.5).live(), 2);
-        assert_eq!(
-            GroundShade::from_blocks(&[card(); MAX_BLOCKS]).live(),
-            MAX_BLOCKS
-        );
+        assert_eq!(GroundShade::from_blocks(&[card(); MAX_BLOCKS]).live(), MAX_BLOCKS);
         for s in shades() {
             assert_eq!(s.live(), s.blocks().count());
         }
-        let (a, b) = (
-            card(),
-            ShadeBlock::new([900.0, 100.0, 300.0, 80.0], 20.0, 90.0, 0.3),
-        );
+        let (a, b) = (card(), ShadeBlock::new([900.0, 100.0, 300.0, 80.0], 20.0, 90.0, 0.3));
         let gap = ShadeBlock::new([10.0, 10.0, 10.0, 10.0], 2.0, 50.0, 0.0);
         let s = GroundShade::from_blocks(&[ShadeBlock::NONE, a, gap, b, ShadeBlock::NONE]);
         assert_eq!(s.live(), 2, "the unused blocks are not run");
-        assert_eq!(
-            s.blocks().copied().collect::<Vec<_>>(),
-            [a, b],
-            "…and the live ones keep their order"
-        );
+        assert_eq!(s.blocks().copied().collect::<Vec<_>>(), [a, b], "…and the live ones keep their order");
         let u = s.uniforms();
-        assert_eq!(
-            (u[0], u[1]),
-            (a.frame, a.shape),
-            "the first live block is packed first"
-        );
+        assert_eq!((u[0], u[1]), (a.frame, a.shape), "the first live block is packed first");
         assert_eq!((u[2], u[3]), (b.frame, b.shape));
-        assert!(
-            u[4..]
-                .iter()
-                .all(|v| v[2] == 0.0 || v == &gap.frame || v == &gap.shape),
-            "nothing live follows"
-        );
+        assert!(u[4..].iter().all(|v| v[2] == 0.0 || v == &gap.frame || v == &gap.shape), "nothing live follows");
         // a list of live blocks is packed exactly as it was given
         let all = [a, b, a];
         let u = GroundShade::from_blocks(&all).uniforms();
@@ -1044,12 +932,7 @@ mod tests {
     /// in: an unused block is a factor of exactly 1.0.
     #[test]
     fn stopping_at_the_live_count_is_the_closed_form_to_the_bit() {
-        let mixed = GroundShade::from_blocks(&[
-            ShadeBlock::NONE,
-            card(),
-            ShadeBlock::new([5.0, 5.0, 4.0, 4.0], 1.0, 9.0, 0.0),
-            sample().blocks[0],
-        ]);
+        let mixed = GroundShade::from_blocks(&[ShadeBlock::NONE, card(), ShadeBlock::new([5.0, 5.0, 4.0, 4.0], 1.0, 9.0, 0.0), sample().blocks[0]]);
         let mut cases = shades();
         cases.push(mixed);
         cases.push(GroundShade::NONE);
@@ -1059,11 +942,7 @@ mod tests {
                 for iy in 0..=27 {
                     for ix in 0..=48 {
                         let (x, y) = (-60.0 + ix as f32 * 41.3, -40.0 + iy as f32 * 43.7);
-                        assert_eq!(
-                            shader_alpha(&s, [x, y]).to_bits(),
-                            s.at(x, y).to_bits(),
-                            "shade {k} x{strength} at ({x},{y})"
-                        );
+                        assert_eq!(shader_alpha(&s, [x, y]).to_bits(), s.at(x, y).to_bits(), "shade {k} x{strength} at ({x},{y})");
                     }
                 }
             }
@@ -1077,18 +956,8 @@ mod tests {
         vec![
             sample(),
             GroundShade::from_blocks(&[card()]),
-            GroundShade::from_blocks(&[ShadeBlock::new(
-                [700.0, 400.0, 200.0, 100.0],
-                0.0,
-                30.0,
-                0.8,
-            )]),
-            GroundShade::from_blocks(&[ShadeBlock::new(
-                [900.0, 500.0, 600.0, 40.0],
-                500.0,
-                140.0,
-                0.45,
-            )]),
+            GroundShade::from_blocks(&[ShadeBlock::new([700.0, 400.0, 200.0, 100.0], 0.0, 30.0, 0.8)]),
+            GroundShade::from_blocks(&[ShadeBlock::new([900.0, 500.0, 600.0, 40.0], 500.0, 140.0, 0.45)]),
             GroundShade::from_blocks(&[
                 ShadeBlock::new([20.0, 20.0, 200.0, 80.0], 32.0, 140.0, 0.6),
                 ShadeBlock::new([1500.0, 800.0, 300.0, 120.0], 32.0, 140.0, 0.45),
@@ -1114,12 +983,7 @@ mod tests {
             lo + (hi - lo) * (seed >> 8) as f32 / (1u32 << 24) as f32
         };
         for _ in 0..400 {
-            rects.push([
-                next(-200.0, 2100.0),
-                next(-200.0, 1200.0),
-                next(1.0, 700.0),
-                next(1.0, 400.0),
-            ]);
+            rects.push([next(-200.0, 2100.0), next(-200.0, 1200.0), next(1.0, 700.0), next(1.0, 400.0)]);
         }
         rects
     }
@@ -1142,22 +1006,14 @@ mod tests {
                 for iy in 0..=20 {
                     for ix in 0..=20 {
                         let (px, py) = (x + w * ix as f32 / 20.0, y + h * iy as f32 / 20.0);
-                        assert_eq!(
-                            s.at(px, py),
-                            0.0,
-                            "shade {k}: ({px},{py}) in the unreached rect {:?}",
-                            [x, y, w, h]
-                        );
+                        assert_eq!(s.at(px, py), 0.0, "shade {k}: ({px},{py}) in the unreached rect {:?}", [x, y, w, h]);
                         for b in s.blocks() {
                             assert_eq!(b.at(px, py), 0.0, "shade {k}: a block at ({px},{py})");
                         }
                     }
                 }
             }
-            assert!(
-                reached > 10 && skipped > 10,
-                "shade {k}: {reached} reached, {skipped} skipped"
-            );
+            assert!(reached > 10 && skipped > 10, "shade {k}: {reached} reached, {skipped} skipped");
         }
     }
 
@@ -1170,24 +1026,16 @@ mod tests {
         let (f, probe) = (120.0, 10.0);
         let at = |gap: f32| {
             [
-                [600.0 + gap, 340.0, probe, probe],         // right
-                [200.0 - gap - probe, 340.0, probe, probe], // left
-                [380.0, 400.0 + gap, probe, probe],         // below
-                [380.0, 300.0 - gap - probe, probe, probe], // above
+                [600.0 + gap, 340.0, probe, probe],          // right
+                [200.0 - gap - probe, 340.0, probe, probe],  // left
+                [380.0, 400.0 + gap, probe, probe],          // below
+                [380.0, 300.0 - gap - probe, probe, probe],  // above
             ]
         };
         for r in at(f - 0.5) {
             assert!(b.reaches(r), "{r:?}: half a pixel inside the feather");
-            let nearest = [
-                (r[0], r[1]),
-                (r[0] + r[2], r[1]),
-                (r[0], r[1] + r[3]),
-                (r[0] + r[2], r[1] + r[3]),
-            ];
-            assert!(
-                nearest.iter().any(|&(x, y)| b.at(x, y) > 0.0),
-                "{r:?}: and the field is above 0 at its edge"
-            );
+            let nearest = [(r[0], r[1]), (r[0] + r[2], r[1]), (r[0], r[1] + r[3]), (r[0] + r[2], r[1] + r[3])];
+            assert!(nearest.iter().any(|&(x, y)| b.at(x, y) > 0.0), "{r:?}: and the field is above 0 at its edge");
         }
         for r in at(f + 2.0) {
             assert!(!b.reaches(r), "{r:?}: two pixels past the feather");
@@ -1195,14 +1043,8 @@ mod tests {
         // The rounded corner: a rect in the bounding box's square corner, (80,180), is past the arc
         // (centred (224,324), r 24): nearest corner (90,190) is 165 px from the rounded rect, not 120.
         let corner = [80.0, 180.0, 10.0, 10.0];
-        assert!(
-            !b.reaches(corner),
-            "the box's corner is outside the arc's feather"
-        );
-        assert!(
-            b.reaches([150.0, 250.0, 10.0, 10.0]),
-            "…and a rect nearer the arc (66 px from it) is reached"
-        );
+        assert!(!b.reaches(corner), "the box's corner is outside the arc's feather");
+        assert!(b.reaches([150.0, 250.0, 10.0, 10.0]), "…and a rect nearer the arc (66 px from it) is reached");
     }
 
     /// No shade, a block of zero peak and a stack scaled to nothing reach nowhere; a rect containing
@@ -1212,14 +1054,9 @@ mod tests {
         let whole = [0.0, 0.0, 1920.0, 1080.0];
         assert!(!GroundShade::NONE.reaches(whole));
         assert!(!ShadeBlock::NONE.reaches(whole));
-        assert!(
-            !sample().scaled(0.0).reaches(whole),
-            "a hero faded to nothing"
-        );
+        assert!(!sample().scaled(0.0).reaches(whole), "a hero faded to nothing");
         assert!(sample().reaches(whole));
-        assert!(
-            card().reaches([0.0, 0.0, 2000.0, 2000.0]) && card().reaches([300.0, 320.0, 1.0, 1.0])
-        );
+        assert!(card().reaches([0.0, 0.0, 2000.0, 2000.0]) && card().reaches([300.0, 320.0, 1.0, 1.0]));
         let (ox, oy, k) = (30.0, -40.0, 1.5);
         let placed = sample().placed(ox, oy, k);
         for r in probe_rects() {
@@ -1228,16 +1065,8 @@ mod tests {
             let (near, far) = (sample().reaches(r), placed.reaches(moved));
             if near != far {
                 let grown = [r[0] - 2.0, r[1] - 2.0, r[2] + 4.0, r[3] + 4.0];
-                let shrunk = [
-                    r[0] + 2.0,
-                    r[1] + 2.0,
-                    (r[2] - 4.0).max(0.0),
-                    (r[3] - 4.0).max(0.0),
-                ];
-                assert!(
-                    !sample().reaches(shrunk) && sample().reaches(grown),
-                    "{r:?}: placed {far}, in place {near}"
-                );
+                let shrunk = [r[0] + 2.0, r[1] + 2.0, (r[2] - 4.0).max(0.0), (r[3] - 4.0).max(0.0)];
+                assert!(!sample().reaches(shrunk) && sample().reaches(grown), "{r:?}: placed {far}, in place {near}");
             }
         }
     }
@@ -1259,41 +1088,24 @@ mod tests {
                 let Some(rows) = rows else { continue };
                 assert!(rows.start < rows.end && rows.end <= N);
                 let strip = |j: usize| [x, y + h * j as f32 / N as f32, w, h / N as f32];
-                assert!(
-                    s.reaches(strip(rows.start)) && s.reaches(strip(rows.end - 1)),
-                    "shade {k}: {rect:?} {rows:?}"
-                );
+                assert!(s.reaches(strip(rows.start)) && s.reaches(strip(rows.end - 1)), "shade {k}: {rect:?} {rows:?}");
                 trimmed += (rows.len() < N) as usize;
                 for j in (0..N).filter(|j| !rows.contains(j)) {
                     let [sx, sy, sw, sh] = strip(j);
                     for iy in 0..=4 {
                         for ix in 0..=20 {
                             let (px, py) = (sx + sw * ix as f32 / 20.0, sy + sh * iy as f32 / 4.0);
-                            assert_eq!(
-                                s.at(px, py),
-                                0.0,
-                                "shade {k}: ({px},{py}) in left-out row {j} of {rect:?} ({rows:?})"
-                            );
+                            assert_eq!(s.at(px, py), 0.0, "shade {k}: ({px},{py}) in left-out row {j} of {rect:?} ({rows:?})");
                         }
                     }
                 }
             }
         }
-        assert!(
-            trimmed > 20,
-            "the premise: many cells are only partly reached ({trimmed})"
-        );
+        assert!(trimmed > 20, "the premise: many cells are only partly reached ({trimmed})");
         let card_shade = GroundShade::from_blocks(&[card()]);
         // card: y 300..400 + feather 120 = 180..520: of a 270-tall cell at y 270, rows from 270 to 520
-        assert_eq!(
-            card_shade.reached_rows([0.0, 270.0, 1920.0, 270.0], N),
-            Some(0..15),
-            "…and a cell ends where the feather does"
-        );
-        assert_eq!(
-            GroundShade::NONE.reached_rows([0.0, 0.0, 1920.0, 1080.0], N),
-            None
-        );
+        assert_eq!(card_shade.reached_rows([0.0, 270.0, 1920.0, 270.0], N), Some(0..15), "…and a cell ends where the feather does");
+        assert_eq!(GroundShade::NONE.reached_rows([0.0, 0.0, 1920.0, 1080.0], N), None);
     }
 
     #[test]
@@ -1341,24 +1153,12 @@ mod tests {
                 sh[2] * (1.0 - t * t * (3.0 - 2.0 * t))
             };
             let mut keep = 1.0f32;
-            if n > 0.0 {
-                keep *= 1.0 - shade_block(u[0], u[1]);
-            }
-            if n > 1.0 {
-                keep *= 1.0 - shade_block(u[2], u[3]);
-            }
-            if n > 2.0 {
-                keep *= 1.0 - shade_block(u[4], u[5]);
-            }
-            if n > 3.0 {
-                keep *= 1.0 - shade_block(u[6], u[7]);
-            }
-            if n > 4.0 {
-                keep *= 1.0 - shade_block(u[8], u[9]);
-            }
-            if n > 5.0 {
-                keep *= 1.0 - shade_block(u[10], u[11]);
-            }
+            if n > 0.0 { keep *= 1.0 - shade_block(u[0], u[1]); }
+            if n > 1.0 { keep *= 1.0 - shade_block(u[2], u[3]); }
+            if n > 2.0 { keep *= 1.0 - shade_block(u[4], u[5]); }
+            if n > 3.0 { keep *= 1.0 - shade_block(u[6], u[7]); }
+            if n > 4.0 { keep *= 1.0 - shade_block(u[8], u[9]); }
+            if n > 5.0 { keep *= 1.0 - shade_block(u[10], u[11]); }
             1.0 - keep
         };
 
@@ -1390,22 +1190,52 @@ mod tests {
         }
     }
 
+    /// **The vignette is one field, and its two gains are the only brightness knob**: a fade halves
+    /// them (`scaled`), a painter's translate moves it with the draw (`placed`), and the upload
+    /// carries its parameters and its mode, so the screen and the GPU evaluate one function.
+    #[test]
+    fn the_vignette_scales_its_gains_moves_with_the_draw_and_packs_its_mode() {
+        let v = GroundShade::from_edge(EdgeShade::vignette([1920.0, 1080.0], 1.0));
+        assert_eq!(v.shader_count(), -1.0, "an edge field");
+        assert!(v.is_edge() && !v.is_none());
+        let u = v.uniforms();
+        assert_eq!(u[4], [0.0, 0.0, VIGNETTE_MODE, 0.0], "the mode dispatch");
+        assert_eq!((u[0][0], u[0][1], u[0][2]), (1920.0, 1080.0, VIGNETTE_BOTTOM_TOP));
+        assert_eq!((u[1][0], u[1][1], u[1][2]), (1920.0 * VIGNETTE_CENTER_X, 0.0, 0.85 * 1920.0));
+        assert_eq!((u[0][3], u[1][3]), (VIGNETTE_BOTTOM_GAIN, VIGNETTE_RADIAL_GAIN));
+
+        // A fade halves the gains, and so the field lightens everywhere it stands.
+        let half = v.scaled(0.5);
+        assert_eq!(half.uniforms()[0][3], u[0][3] * 0.5);
+        assert_eq!(half.uniforms()[1][3], u[1][3] * 0.5);
+        for (x, y) in [(96.0, 600.0), (0.0, 1012.0), (1919.0, 1079.0)] {
+            assert!(half.at(x, y) < v.at(x, y), "({x},{y})");
+        }
+        assert_eq!(v.scaled(0.0), GroundShade::NONE, "no strength, no field");
+
+        // The field moves with the draw: `p * s + o` in the device frame is the authored point.
+        let (ox, oy, s) = (30.0, -40.0, 1.5);
+        let moved = v.placed(ox, oy, s);
+        for (x, y) in [(0.0, 0.0), (500.0, 190.0), (960.0, 540.0), (1800.0, 1040.0)] {
+            assert!((moved.at(x * s + ox, y * s + oy) - v.at(x, y)).abs() < 1e-6, "({x},{y})");
+        }
+
+        // Its support is the panel; a shade with no gains reaches nowhere.
+        assert!(v.reaches([1700.0, 0.0, 220.0, 100.0]));
+        assert!(!GroundShade::from_edge(EdgeShade::vignette([1920.0, 1080.0], 0.0)).reaches([0.0, 0.0, 1920.0, 1080.0]));
+        // It varies in both axes over the panel, and says so (the coarser meshes stay honest).
+        assert_eq!(v.edge_invariance([0.0, 0.0, 480.0, 270.0]), (false, false));
+        assert_eq!(v.edge_invariance([0.0, 0.0, 0.0, 270.0]), (true, true), "a finite empty rect");
+        assert_eq!(v.edge_invariance([f32::NAN, 0.0, 480.0, 270.0]), (false, false));
+    }
+
     #[test]
     fn edge_invariance_is_exact_where_it_claims_invariance() {
-        assert_eq!(
-            GroundShade::NONE.edge_invariance([0.0, 0.0, 480.0, 270.0]),
-            (false, false)
-        );
-        assert_eq!(
-            sample().edge_invariance([0.0, 0.0, 480.0, 270.0]),
-            (false, false)
-        );
+        assert_eq!(GroundShade::NONE.edge_invariance([0.0, 0.0, 480.0, 270.0]), (false, false));
+        assert_eq!(sample().edge_invariance([0.0, 0.0, 480.0, 270.0]), (false, false));
 
         let home = GroundShade::from_edge(EdgeShade::new(
-            SideShade::Box {
-                horizontal: [850.0, 1650.0],
-                vertical: [110.0, 405.0],
-            },
+            SideShade::Box { horizontal: [850.0, 1650.0], vertical: [110.0, 405.0] },
             None,
             [(768.0, 0.0), (886.0, 0.25), (1012.0, 0.93)],
             0.59,
@@ -1428,14 +1258,8 @@ mod tests {
 
         assert_eq!(home.edge_invariance([0.0, 0.0, 0.0, 100.0]), (true, true));
         assert_eq!(home.edge_invariance([0.0, 0.0, 100.0, -1.0]), (true, true));
-        assert_eq!(
-            home.edge_invariance([f32::NAN, 0.0, 100.0, 100.0]),
-            (false, false)
-        );
-        assert_eq!(
-            detail_rest.edge_invariance([0.0, f32::NAN, 100.0, 100.0]),
-            (false, false)
-        );
+        assert_eq!(home.edge_invariance([f32::NAN, 0.0, 100.0, 100.0]), (false, false));
+        assert_eq!(detail_rest.edge_invariance([0.0, f32::NAN, 100.0, 100.0]), (false, false));
 
         let mut test_rects = Vec::new();
         for cj in 0..4 {
@@ -1445,21 +1269,17 @@ mod tests {
         }
         // Targeted sub-rects hitting constant/flat/zero/y-invariant regions on Home and Detail.
         test_rects.extend_from_slice(&[
-            [0.0, 0.0, 480.0, 100.0],      // above Home side & shelf
-            [1700.0, 0.0, 220.0, 270.0],   // right of Home side, above shelf
-            [0.0, 420.0, 480.0, 200.0],    // inside Home side_flat, above shelf
-            [900.0, 420.0, 480.0, 200.0],  // Home side_y_const, varies in x only
-            [0.0, 800.0, 200.0, 200.0],    // inside Detail ellipse plateau
-            [1500.0, 0.0, 420.0, 200.0],   // outside Detail rest ellipse, above shelf
+            [0.0, 0.0, 480.0, 100.0],     // above Home side & shelf
+            [1700.0, 0.0, 220.0, 270.0],  // right of Home side, above shelf
+            [0.0, 420.0, 480.0, 200.0],   // inside Home side_flat, above shelf
+            [900.0, 420.0, 480.0, 200.0], // Home side_y_const, varies in x only
+            [0.0, 800.0, 200.0, 200.0],   // inside Detail ellipse plateau
+            [1500.0, 0.0, 420.0, 200.0],  // outside Detail rest ellipse, above shelf
             [1750.0, 250.0, 170.0, 100.0], // outside Detail mid ellipse, between top fade and shelf
-            [0.0, 1020.0, 480.0, 60.0],    // below Home shelf foot, inside side_flat
+            [0.0, 1020.0, 480.0, 60.0],   // below Home shelf foot, inside side_flat
         ]);
 
-        for (label, s) in [
-            ("home", home),
-            ("detail_rest", detail_rest),
-            ("detail_mid", detail_mid),
-        ] {
+        for (label, s) in [("home", home), ("detail_rest", detail_rest), ("detail_mid", detail_mid)] {
             let (mut saw_x, mut saw_y, mut saw_both, mut saw_none) = (false, false, false, false);
             for &[rx, ry, rw, rh] in &test_rects {
                 let (x_inv, y_inv) = s.edge_invariance([rx, ry, rw, rh]);
