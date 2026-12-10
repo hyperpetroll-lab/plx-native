@@ -2068,11 +2068,11 @@ impl TableView {
                 if sy + HDR_H > vis_top && sy < vis_bot {
                     let p = p.alpha(
                         bottom_alpha(sy + HDR_H - HDR_INK_PAD, HDR_INK_PAD)
-                            * Self::top_edge_alpha(sy + HEADER_CAP_INSET, vis_top),
+                            * Self::top_edge_alpha(sy + HEADER_CAP_INSET + 4.0, vis_top),
                     );
                     let hsz = theme::size::CAPTION;
                     let (cap_top, baseline) = plx_gfx::text::text_cap_band(hsz, 0);
-                    let band =Rect::new(content_x, sy + HEADER_CAP_INSET, (text_right - content_x).max(0.0), baseline - cap_top);
+                    let band =Rect::new(content_x, sy + HEADER_CAP_INSET + 4.0, (text_right - content_x).max(0.0), baseline - cap_top);
                     if let Some((title, x0)) = self.title_run(measure) {
                         let glyph = CString::new(TITLE_BACK_GLYPH).unwrap_or_default();
                         Label::new(glyph.as_ptr(), hsz, self.header_ink).v(VAlign::CapTop).draw(p, band);
