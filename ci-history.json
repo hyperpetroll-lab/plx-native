@@ -1,8 +1,10 @@
-{"updated":"2026-12-27T19:43:05Z",
+{"updated":"2026-12-27T19:46:06Z",
 "ci":[
 {"id":52159589796,"at":"2026-12-27T19:26:41Z","sha":"2caca08dd","title":"ui,screens: refine detail hero spacing, column width, and credits alignment","pr":null,"conclusion":"failure","attempt":1,"jobs":{"which gates apply":5,"host unit tests (hostsim)":247,"armv7 cross-build and artifact assertions":565,"host harness tests":252,"host unit tests (default features)":350,"host lint + type-checks":245,"cross-build (armv7) + artifact assertions":3},"failed":["host checks (NOT a device gate)","host python/shell/C gates"]}
 ],
-"sim":[],
+"sim":[
+{"id":52159589782,"at":"2026-12-27T19:26:41Z","sha":"2caca08dd","title":"ui,screens: refine detail hero spacing, column width, and credits alignment","pr":null,"conclusion":"failure","attempt":1,"jobs":{"which macOS simulator gates apply":5,"Linux tests against bundled FFmpeg and ASS":278,"Windows launcher syntax":18},"failed":["Linux simulator build + launch"]}
+],
 "nightly":[],
 "cancelled":{},
 "daily":[],
