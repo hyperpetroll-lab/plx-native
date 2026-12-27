@@ -640,9 +640,9 @@ Watching tiles at y=768), its pager follows Info in the action row at the board'
 hero draws the wedge. Both now use a continuous left and bottom shade. The paragraphs below record
 the earlier layout proposal.
 
-The supplied five-page PDF defines a shared 943 px reading column for Home and Detail. Both use
+The supplied five-page PDF defines a shared 850 px reading column for Home and Detail. Both use
 `landing_hero::hero_rows`: title → SM → identity → optional XS + ratings → LG → synopsis → MD →
-facts → MD → actions. Home pins actions at y=716; Detail pins the title foot at y=566. Identity
+facts → MD → actions. Home pins actions at y=716; Detail pins the title foot at y9466. Identity
 and ratings reserve their full 34 px and 30 px bands. Facts reserve a CAPTION line box. People
 stack upward with their last cap band centred on the facts' cap band, above the action row.
 Home's poster tops rest at y=817.
@@ -675,4 +675,4 @@ peaks at .78 and feathers from 28% height. The earlier, narrower treatment faile
 Home title's upper-right edge (2.34:1 against a 3:1 bright-art floor) and at the raised four-line
 People block (2.18:1 against 3:1). Contrast tests include the shortest synopsis and longest credits.
 
-The route family uses `theme::layout::ROUTE_COPY_W` (660 px), independently of the 943 px full-bleed hero reading column. Widening title artwork or hero copy must not reduce the adjacent Settings, consent or legal content column.
+The route family uses `theme::layout::ROUTE_COPY_W` (660 px), independently of the 850 px full-bleed hero reading column. Widening title artwork or hero copy must not reduce the adjacent Settings, consent or legal content column.

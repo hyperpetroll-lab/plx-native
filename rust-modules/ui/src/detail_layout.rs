@@ -90,9 +90,9 @@ pub fn hero_host(anchor: [u32; 4]) -> super::menu::Host {
     }
 }
 
-/// Bottom of the credits' full leading boxes, aligned by the last cap band to the facts.
-pub fn people_box_bottom(btn_y: f32, cap_h: f32) -> f32 {
-    btn_y - theme::space::MD + PEOPLE_LEAD - (theme::hero::FACTS_H + cap_h) * 0.5
+/// Bottom of the credits' full leading boxes, aligned to the bottom of the action row.
+pub fn people_box_bottom(btn_y: f32, _cap_h: f32) -> f32 {
+    btn_y + widgets::StatusOverlay::CTRL_H
 }
 
 pub fn people_top(btn_y: f32, lines: usize, cap_h: f32) -> f32 {
@@ -166,12 +166,12 @@ mod tests {
         let ch = hero_chain(72.0, true, &crate::fixture::FixtureMeasure);
         let minimum = hero_chain(34.0, false, &crate::fixture::FixtureMeasure);
         assert_eq!(minimum.facts_y, 718.0);
-        assert_eq!(people_top(minimum.btn_y, PEOPLE_MAX_LINES, 18.0), 625.0);
+        assert_eq!(people_top(minimum.btn_y, PEOPLE_MAX_LINES, 18.0), 698.0);
         for cap_h in [16.0, 18.0, 24.0] {
             for lines in 1..=PEOPLE_MAX_LINES {
-                assert_eq!(people_top(ch.btn_y, lines, cap_h) + (lines - 1) as f32 * PEOPLE_LEAD + cap_h * 0.5,
-                    ch.facts_y + theme::hero::FACTS_H * 0.5,
-                    "last credit cap band must share the facts centre");
+                assert_eq!(people_top(ch.btn_y, lines, cap_h) + lines as f32 * PEOPLE_LEAD,
+                    ch.btn_y + widgets::StatusOverlay::CTRL_H,
+                    "credits block bottom aligns with the action row bottom");
             }
         }
         let facts_r = SCR_W - MARGIN_X - PEOPLE_W - theme::space::SM;
