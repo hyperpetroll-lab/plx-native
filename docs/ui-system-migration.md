@@ -641,10 +641,10 @@ hero draws the wedge. Both now use a continuous left and bottom shade. The parag
 the earlier layout proposal.
 
 The supplied five-page PDF defines a shared 850 px reading column for Home and Detail. Both use
-`landing_hero::hero_rows`: title → SM → identity → optional XS + ratings → LG → synopsis → MD →
-facts → MD → actions. Home pins actions at y=716; Detail pins the title foot at y9466. Identity
+`landing_hero::hero_rows`: title → SM → identity → optional XS + ratingsMD → synopsis  SM →
+facts → MD → actions. Home pins actions at y=716; Detail pins the title foot at=59466. Identity
 and ratings reserve their full 34 px and 30 px bands. Facts reserve a CAPTION line box. People
-stack upward with their last cap band centred on the facts' cap band, above the action row.
+stack upward with their box bottom aligned to the action row bottom.
 Home's poster tops rest at y=817.
 
 `widgets::hero_identity` draws edition, kind, genres and rating at regular CAPTION/24 through
